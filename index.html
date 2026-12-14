@@ -58,6 +58,7 @@
       height: 100%;
       object-fit: cover;
       background: #000;
+      will-change: opacity, transform, filter;
     }
 
     video.fit-contain {
@@ -72,6 +73,16 @@
     #revealVideo {
       z-index: 2;
       opacity: 0;
+      pointer-events: none;
+    }
+
+    /* 閃白/柔光轉場層 */
+    #flashOverlay {
+      position: absolute;
+      inset: 0;
+      background: #ffffff;
+      opacity: 0;
+      z-index: 3;
       pointer-events: none;
     }
 
@@ -271,7 +282,6 @@
       text-overflow: ellipsis;
     }
 
-    /* 可拖曳的紅色進度條 */
     .shorts-progress-touch {
       position: absolute;
       bottom: 0;
@@ -377,7 +387,6 @@
       backdrop-filter: blur(4px);
     }
 
-    /* 全螢幕隱形感應層 */
     #magicTouchLayer {
       position: absolute;
       inset: 0;
@@ -571,6 +580,7 @@
     <div class="shorts-stage" id="shortsStage">
       <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
       <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
+      <div id="flashOverlay"></div>
 
       <div class="gradient-top"></div>
       <div class="gradient-bottom"></div>
@@ -694,6 +704,23 @@
         <input type="checkbox" id="optPractice" />
       </div>
       <div class="setting-item">
+        <span>過場轉場效果</span>
+        <select id="optTransitionType">
+          <option value="crossfade">柔順淡入淡出 (推薦)</option>
+          <option value="blur">電影柔焦過場</option>
+          <option value="zoom">微縮放魔法過場</option>
+          <option value="flash">柔光閃白過場</option>
+        </select>
+      </div>
+      <div class="setting-item">
+        <span>過場速度</span>
+        <select id="optTransitionSpeed">
+          <option value="300">快速 (0.3秒)</option>
+          <option value="500" selected>標準滑順 (0.5秒)</option>
+          <option value="800">慢速柔和 (0.8秒)</option>
+        </select>
+      </div>
+      <div class="setting-item">
         <span>花色四等分排列</span>
         <select id="optSuitLayout">
           <option value="2x2">田字 2x2 (CH / SD)</option>
@@ -753,6 +780,7 @@
     const bottomNav = document.getElementById("bottomNav");
     const introVideo = document.getElementById("introVideo");
     const revealVideo = document.getElementById("revealVideo");
+    const flashOverlay = document.getElementById("flashOverlay");
     const progressContainer = document.getElementById("progressContainer");
     const progressFill = document.getElementById("progressFill");
     const magicTouchLayer = document.getElementById("magicTouchLayer");
@@ -770,6 +798,8 @@
 
     const settingsModal = document.getElementById("settingsModal");
     const optPractice = document.getElementById("optPractice");
+    const optTransitionType = document.getElementById("optTransitionType");
+    const optTransitionSpeed = document.getElementById("optTransitionSpeed");
     const optSuitLayout = document.getElementById("optSuitLayout");
     const optEnableTen = document.getElementById("optEnableTen");
     const optTenCode = document.getElementById("optTenCode");
@@ -783,7 +813,10 @@
     const SVG_PAUSE = `<svg width="30" height="30" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 
     let state = "PLAYING_INTRO"; // PLAYING_INTRO | WAIT_SUIT | WAIT_RANK | REVEALING
-    let activeSegment = "intro";   // "intro" (DEJAVOU) | "reveal" (Card/Joker)
+    let activeSegment = "intro";   // "intro" | "reveal"
+    let isTransitioning = false;
+    let transitionCleanupTimer = null;
+
     let selectedSuit = "";
     let selectedRank = "";
     let lastTapTime = 0;
@@ -791,7 +824,7 @@
 
     let currentBarPct = 0;
     let revealStartPct = 0;
-    let introSwitchTime = 0; // 切換開牌時，DEJAVOU 影片停留在第幾秒
+    let introSwitchTime = 0;
     let isDraggingBar = false;
     let wasPlayingBeforeDrag = false;
     let introScrubbedPastMax = false;
@@ -799,6 +832,8 @@
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
     if (localStorage.getItem("yt_caption")) optCaption.value = localStorage.getItem("yt_caption");
     if (localStorage.getItem("yt_joker")) optJokerName.value = localStorage.getItem("yt_joker");
+    if (localStorage.getItem("yt_trans_type")) optTransitionType.value = localStorage.getItem("yt_trans_type");
+    if (localStorage.getItem("yt_trans_speed")) optTransitionSpeed.value = localStorage.getItem("yt_trans_speed");
     applyFakeMetadata();
 
     function applyFakeMetadata() {
@@ -811,8 +846,25 @@
       document.getElementById("dispBadge").textContent = shortMark;
     }
 
-    // 切換目前畫面上呈現的是 DEJAVOU (intro) 還是 結果影片 (reveal)
-    function showSegment(seg, shouldPlay) {
+    function clearVideoEffects() {
+      if (transitionCleanupTimer) {
+        clearTimeout(transitionCleanupTimer);
+        transitionCleanupTimer = null;
+      }
+      isTransitioning = false;
+      [introVideo, revealVideo, flashOverlay].forEach((el) => {
+        el.style.transition = "none";
+        el.style.transform = "";
+        el.style.filter = "";
+      });
+      flashOverlay.style.opacity = "0";
+      introVideo.volume = 1;
+      revealVideo.volume = 1;
+    }
+
+    // 瞬間切換（給手指拖曳進度條使用）
+    function showSegmentInstant(seg, shouldPlay) {
+      clearVideoEffects();
       activeSegment = seg;
       if (seg === "intro") {
         revealVideo.pause();
@@ -833,33 +885,113 @@
       }
     }
 
-    // 60fps 連續時間軸進度條（含兩段影片交接點自動切換）
+    // 平滑無跳動過場（確保 revealVideo 第1格已開始播放才淡入）
+    function runSmoothRevealTransition() {
+      clearVideoEffects();
+      isTransitioning = true;
+
+      const type = optTransitionType.value;
+      const dur = parseInt(optTransitionSpeed.value, 10) || 500;
+      const halfDur = Math.round(dur * 0.45);
+
+      // 保持 introVideo 在底層持續顯示，避免透出黑底
+      introVideo.style.opacity = "1";
+      introVideo.style.pointerEvents = "none";
+
+      revealVideo.style.opacity = "0";
+      revealVideo.style.pointerEvents = "auto";
+
+      if (type === "blur") {
+        revealVideo.style.filter = "blur(10px)";
+      } else if (type === "zoom") {
+        revealVideo.style.transform = "scale(1.06)";
+      }
+
+      // 強制瀏覽器套用初始狀態
+      void revealVideo.offsetWidth;
+
+      const easeStr = "cubic-bezier(0.25, 0.1, 0.25, 1)";
+      introVideo.style.transition = `transform ${dur}ms ${easeStr}, filter ${dur}ms ${easeStr}`;
+      revealVideo.style.transition = `opacity ${dur}ms ${easeStr}, transform ${dur}ms ${easeStr}, filter ${dur}ms ${easeStr}`;
+
+      // 啟動淡入與特效
+      revealVideo.style.opacity = "1";
+      revealVideo.style.filter = "blur(0px)";
+      revealVideo.style.transform = "scale(1)";
+
+      if (type === "blur") {
+        introVideo.style.filter = "blur(10px)";
+      } else if (type === "zoom") {
+        introVideo.style.transform = "scale(0.96)";
+      } else if (type === "flash") {
+        flashOverlay.style.transition = `opacity ${halfDur}ms ease-out`;
+        flashOverlay.style.opacity = "0.75";
+        setTimeout(() => {
+          flashOverlay.style.transition = `opacity ${dur - halfDur}ms ease-in`;
+          flashOverlay.style.opacity = "0";
+        }, halfDur);
+      }
+
+      // 音量平順交接（支援 Android / 桌機）
+      const steps = 10;
+      let stepIdx = 0;
+      const volTimer = setInterval(() => {
+        stepIdx++;
+        const p = Math.min(1, stepIdx / steps);
+        try {
+          introVideo.volume = Math.max(0, 1 - p);
+          revealVideo.volume = Math.min(1, p);
+        } catch (_) {}
+        if (stepIdx >= steps) clearInterval(volTimer);
+      }, Math.max(20, dur / steps));
+
+      // 過場結束後收尾並暫停底層 DEJAVOU
+      transitionCleanupTimer = setTimeout(() => {
+        introVideo.pause();
+        introVideo.style.transition = "none";
+        introVideo.style.opacity = "0";
+        introVideo.style.transform = "";
+        introVideo.style.filter = "";
+        introVideo.volume = 1;
+
+        revealVideo.style.transition = "none";
+        revealVideo.style.transform = "";
+        revealVideo.style.filter = "";
+        revealVideo.volume = 1;
+
+        isTransitioning = false;
+        transitionCleanupTimer = null;
+      }, dur + 40);
+    }
+
+    // 60fps 連續時間軸進度條
     function updateProgressLoop() {
       if (!isDraggingBar) {
-        if (state !== "REVEALING") {
+        if (state !== "REVEALING" || activeSegment === "intro") {
           if (Number.isFinite(introVideo.duration) && introVideo.duration > 0 && !introVideo.paused && !introVideo.ended) {
-            const mapped = Math.min(INTRO_PROGRESS_MAX, (introVideo.currentTime / introVideo.duration) * INTRO_PROGRESS_MAX);
-            currentBarPct = introScrubbedPastMax ? Math.max(currentBarPct, mapped) : mapped;
-            progressFill.style.width = currentBarPct + "%";
-          }
-        } else {
-          if (activeSegment === "intro") {
-            if (!introVideo.paused) {
-              if (introSwitchTime > 0 && introVideo.currentTime >= introSwitchTime - 0.05) {
-                // 從前面重播走到交接點 -> 無縫切回揭曉影片繼續播
+            if (state !== "REVEALING") {
+              const mapped = Math.min(INTRO_PROGRESS_MAX, (introVideo.currentTime / introVideo.duration) * INTRO_PROGRESS_MAX);
+              currentBarPct = introScrubbedPastMax ? Math.max(currentBarPct, mapped) : mapped;
+              progressFill.style.width = currentBarPct + "%";
+            } else if (!isTransitioning && introSwitchTime > 0) {
+              // 從 DEJAVOU 拉回重播走到交接點 -> 再用平滑過場切進撲克牌
+              if (introVideo.currentTime >= introSwitchTime - 0.12) {
                 revealVideo.currentTime = 0;
-                showSegment("reveal", true);
-              } else if (introSwitchTime > 0) {
+                activeSegment = "reveal";
+                revealVideo.play().then(() => {
+                  runSmoothRevealTransition();
+                }).catch(() => showSegmentInstant("reveal", true));
+              } else {
                 currentBarPct = Math.min(revealStartPct, (introVideo.currentTime / introSwitchTime) * revealStartPct);
                 progressFill.style.width = currentBarPct + "%";
               }
             }
-          } else {
-            if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0 && !revealVideo.paused && !revealVideo.ended) {
-              const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
-              currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
-              progressFill.style.width = currentBarPct + "%";
-            }
+          }
+        } else {
+          if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0 && !revealVideo.paused && !revealVideo.ended) {
+            const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
+            currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
+            progressFill.style.width = currentBarPct + "%";
           }
         }
       }
@@ -867,7 +999,6 @@
     }
     requestAnimationFrame(updateProgressLoop);
 
-    // 拖曳進度條（支援開牌後直接拉回 DEJAVOU 片段！）
     function scrubToClientX(clientX) {
       const rect = shortsStage.getBoundingClientRect();
       if (!rect.width) return;
@@ -886,15 +1017,14 @@
           }
         }
       } else {
-        // 已開牌後：小於切換點 (revealStartPct) 就切回 DEJAVOU，大於等於則切到結果影片
         if (pct < revealStartPct && introSwitchTime > 0.1 && revealStartPct > 0.5) {
-          showSegment("intro", false);
+          showSegmentInstant("intro", false);
           const ratio = pct / revealStartPct;
           if (Number.isFinite(introVideo.duration) && introVideo.duration > 0) {
             introVideo.currentTime = Math.max(0, Math.min(introSwitchTime, ratio * introSwitchTime));
           }
         } else {
-          showSegment("reveal", false);
+          showSegmentInstant("reveal", false);
           if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0) {
             const span = Math.max(0.01, 100 - revealStartPct);
             const ratio = Math.max(0, Math.min(1, (pct - revealStartPct) / span));
@@ -962,15 +1092,14 @@
 
     introVideo.addEventListener("ended", () => {
       if (state === "PLAYING_INTRO") {
-        introSwitchTime = introVideo.duration || introVideo.currentTime;
-        revealStartPct = currentBarPct;
         state = "REVEALING";
         updateGridDisplay();
         const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
-        playVideoByUrl(BASE_URL + jokerFile);
-      } else if (state === "REVEALING" && activeSegment === "intro") {
+        loadAndSmoothSwitch(BASE_URL + jokerFile);
+      } else if (state === "REVEALING" && activeSegment === "intro" && !isTransitioning) {
         revealVideo.currentTime = 0;
-        showSegment("reveal", true);
+        activeSegment = "reveal";
+        revealVideo.play().then(() => runSmoothRevealTransition()).catch(() => showSegmentInstant("reveal", true));
       }
     });
 
@@ -1022,6 +1151,7 @@
     }
 
     function resetTrickState() {
+      clearVideoEffects();
       state = "PLAYING_INTRO";
       activeSegment = "intro";
       selectedSuit = "";
@@ -1093,33 +1223,46 @@
           selectedRank = RANKS[row * 3 + col];
         }
 
-        // 記下切換瞬間 DEJAVOU 停留的時間與進度百分比，方便之後進度條拖曳回來
-        introSwitchTime = introVideo.currentTime || 0;
-        revealStartPct = currentBarPct;
         flashCenterIcon("play");
-
         state = "REVEALING";
         tinyIndicator.style.background = "transparent";
         if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
         updateGridDisplay();
 
-        playVideoByUrl(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`);
+        // 點完最後一下先讓 DEJAVOU 繼續動起來消除停頓感，背景同步載入撲克牌影片
+        if (introVideo.paused && !introVideo.ended) {
+          introVideo.play().catch(() => {});
+        }
+        loadAndSmoothSwitch(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`);
       }
     });
 
-    function playVideoByUrl(targetUrl) {
+    function loadAndSmoothSwitch(targetUrl) {
       revealVideo.muted = introVideo.muted;
+      try { revealVideo.volume = 0; } catch (_) {}
       revealVideo.src = targetUrl;
       revealVideo.load();
 
-      const switchAndPlay = () => {
-        showSegment("reveal", true);
+      let started = false;
+      const beginPlayingReveal = () => {
+        if (started || state !== "REVEALING") return;
+        started = true;
+        revealVideo.play().catch((err) => console.warn("結果播放失敗:", err));
       };
 
-      revealVideo.addEventListener("canplay", switchAndPlay, { once: true });
+      // 等待第1格畫面真正開始播放 (playing)，確保無任何黑屏跳格再進行平滑轉場
+      const onPlayingFirstFrame = () => {
+        if (state !== "REVEALING") return;
+        introSwitchTime = introVideo.currentTime || introVideo.duration || 0;
+        revealStartPct = currentBarPct;
+        activeSegment = "reveal";
+        runSmoothRevealTransition();
+      };
+
+      revealVideo.addEventListener("canplay", beginPlayingReveal, { once: true });
+      revealVideo.addEventListener("playing", onPlayingFirstFrame, { once: true });
     }
 
-    // 開牌後無論畫面停在 DEJAVOU 段還是結果段，點擊皆可正常切換暫停/播放
     function toggleRevealingPlayPause() {
       if (state !== "REVEALING") return;
       const vid = activeSegment === "intro" ? introVideo : revealVideo;
@@ -1167,6 +1310,8 @@
       }
     });
 
+    optTransitionType.addEventListener("change", () => localStorage.setItem("yt_trans_type", optTransitionType.value));
+    optTransitionSpeed.addEventListener("change", () => localStorage.setItem("yt_trans_speed", optTransitionSpeed.value));
     optSuitLayout.addEventListener("change", updateGridDisplay);
     optEnableTen.addEventListener("change", updateGridDisplay);
     optVideoFit.addEventListener("change", () => {
