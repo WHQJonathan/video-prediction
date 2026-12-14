@@ -33,7 +33,6 @@
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", "Noto Sans TC", sans-serif;
     }
 
-    /* 主容器 */
     .shorts-app {
       position: fixed;
       inset: 0;
@@ -44,7 +43,6 @@
       background: #000;
     }
 
-    /* 注意：此層不可設定 z-index 或 transform，讓內部進度條能與感應層正確比較層級 */
     .shorts-stage {
       position: relative;
       flex: 1;
@@ -66,7 +64,11 @@
       object-fit: contain;
     }
 
-    #introVideo { z-index: 1; }
+    #introVideo {
+      z-index: 1;
+      opacity: 1;
+    }
+
     #revealVideo {
       z-index: 2;
       opacity: 0;
@@ -95,7 +97,6 @@
       pointer-events: none;
     }
 
-    /* 頂部 Shorts 導覽（直接屬於 .shorts-app，z-index 70 永遠在最上方） */
     .shorts-top-bar {
       position: absolute;
       top: max(6px, env(safe-area-inset-top, 6px));
@@ -159,7 +160,6 @@
       display: none;
     }
 
-    /* 右側動作欄 */
     .shorts-right-actions {
       position: absolute;
       right: 10px;
@@ -198,7 +198,6 @@
       box-shadow: 0 2px 6px rgba(0,0,0,0.5);
     }
 
-    /* 左下角資訊 */
     .shorts-bottom-info {
       position: absolute;
       left: 14px;
@@ -272,7 +271,7 @@
       text-overflow: ellipsis;
     }
 
-    /* 可拖曳的紅色進度條（z-index 68 高於感應層 55，且完全位於舞台底緣不被裁切） */
+    /* 可拖曳的紅色進度條 */
     .shorts-progress-touch {
       position: absolute;
       bottom: 0;
@@ -323,7 +322,6 @@
       transform: translateY(-50%) scale(1.5);
     }
 
-    /* 緊湊底部導覽列 */
     .shorts-bottom-nav {
       padding: 6px 14px calc(max(6px, env(safe-area-inset-bottom, 6px) * 0.65)) 14px;
       background: #000000;
@@ -352,7 +350,6 @@
       border: 1px solid rgba(255,255,255,0.6);
     }
 
-    /* 中央 暫停/播放 動畫 */
     #centerFeedback {
       position: absolute;
       top: 50%;
@@ -380,10 +377,7 @@
       backdrop-filter: blur(4px);
     }
 
-    /* =========================================
-       全螢幕隱形感應層（置於 .shorts-app 內，z-index 55）
-       低於 頂部設定(70) 與 進度條(68)，高於 影片與導覽列(10)
-       ========================================= */
+    /* 全螢幕隱形感應層 */
     #magicTouchLayer {
       position: absolute;
       inset: 0;
@@ -495,7 +489,6 @@
       pointer-events: none;
     }
 
-    /* 魔術師控制台 */
     #settingsModal {
       position: fixed;
       inset: 0;
@@ -582,7 +575,6 @@
       <div class="gradient-top"></div>
       <div class="gradient-bottom"></div>
 
-      <!-- 右側互動鈕 -->
       <div class="shorts-right-actions">
         <div class="action-item">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
@@ -607,7 +599,6 @@
         <div class="sound-square" id="dispBadge">cw</div>
       </div>
 
-      <!-- 左下角資訊 -->
       <div class="shorts-bottom-info">
         <div class="channel-row">
           <div class="channel-avatar" id="dispAvatar">cw</div>
@@ -621,20 +612,17 @@
         </div>
       </div>
 
-      <!-- 可拖曳紅色進度條 -->
       <div class="shorts-progress-touch" id="progressContainer">
         <div class="shorts-progress-track">
           <div class="shorts-progress-fill" id="progressFill"></div>
         </div>
       </div>
 
-      <!-- 中央 暫停/播放 圖示 -->
       <div id="centerFeedback">
         <div class="center-circle-icon" id="feedbackIconBox"></div>
       </div>
     </div>
 
-    <!-- 緊湊底部導覽列 -->
     <nav class="shorts-bottom-nav" id="bottomNav">
       <div class="nav-pill-bg">
         <svg width="23" height="23" viewBox="0 0 24 24" fill="white"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
@@ -644,7 +632,6 @@
       </div>
     </nav>
 
-    <!-- 頂部 Shorts 導覽（與感應層同層級且 z-index 70 > 55，永遠不被遮擋） -->
     <div class="shorts-top-bar">
       <div class="top-left" id="secretLongPress">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -667,7 +654,6 @@
       </div>
     </div>
 
-    <!-- 全螢幕隱形感應層 & 格線（z-index 55：低於頂部列 70 與進度條 68） -->
     <div id="magicTouchLayer">
       <div class="practice-banner" id="practiceBanner">練習模式：點一下螢幕暫停</div>
 
@@ -700,7 +686,6 @@
 
   <div id="tinyIndicator"></div>
 
-  <!-- 魔術師控制台 -->
   <div id="settingsModal">
     <div class="settings-box">
       <h3>🎩 魔術師控制台</h3>
@@ -798,6 +783,7 @@
     const SVG_PAUSE = `<svg width="30" height="30" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 
     let state = "PLAYING_INTRO"; // PLAYING_INTRO | WAIT_SUIT | WAIT_RANK | REVEALING
+    let activeSegment = "intro";   // "intro" (DEJAVOU) | "reveal" (Card/Joker)
     let selectedSuit = "";
     let selectedRank = "";
     let lastTapTime = 0;
@@ -805,7 +791,9 @@
 
     let currentBarPct = 0;
     let revealStartPct = 0;
+    let introSwitchTime = 0; // 切換開牌時，DEJAVOU 影片停留在第幾秒
     let isDraggingBar = false;
+    let wasPlayingBeforeDrag = false;
     let introScrubbedPastMax = false;
 
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
@@ -823,7 +811,29 @@
       document.getElementById("dispBadge").textContent = shortMark;
     }
 
-    // 60fps 連續進度條迴圈
+    // 切換目前畫面上呈現的是 DEJAVOU (intro) 還是 結果影片 (reveal)
+    function showSegment(seg, shouldPlay) {
+      activeSegment = seg;
+      if (seg === "intro") {
+        revealVideo.pause();
+        revealVideo.style.opacity = "0";
+        revealVideo.style.pointerEvents = "none";
+        introVideo.style.opacity = "1";
+        introVideo.style.pointerEvents = "auto";
+        if (shouldPlay) introVideo.play().catch(() => {});
+        else introVideo.pause();
+      } else {
+        introVideo.pause();
+        introVideo.style.opacity = "0";
+        introVideo.style.pointerEvents = "none";
+        revealVideo.style.opacity = "1";
+        revealVideo.style.pointerEvents = "auto";
+        if (shouldPlay) revealVideo.play().catch(() => {});
+        else revealVideo.pause();
+      }
+    }
+
+    // 60fps 連續時間軸進度條（含兩段影片交接點自動切換）
     function updateProgressLoop() {
       if (!isDraggingBar) {
         if (state !== "REVEALING") {
@@ -833,10 +843,23 @@
             progressFill.style.width = currentBarPct + "%";
           }
         } else {
-          if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0 && !revealVideo.paused && !revealVideo.ended) {
-            const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
-            currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
-            progressFill.style.width = currentBarPct + "%";
+          if (activeSegment === "intro") {
+            if (!introVideo.paused) {
+              if (introSwitchTime > 0 && introVideo.currentTime >= introSwitchTime - 0.05) {
+                // 從前面重播走到交接點 -> 無縫切回揭曉影片繼續播
+                revealVideo.currentTime = 0;
+                showSegment("reveal", true);
+              } else if (introSwitchTime > 0) {
+                currentBarPct = Math.min(revealStartPct, (introVideo.currentTime / introSwitchTime) * revealStartPct);
+                progressFill.style.width = currentBarPct + "%";
+              }
+            }
+          } else {
+            if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0 && !revealVideo.paused && !revealVideo.ended) {
+              const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
+              currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
+              progressFill.style.width = currentBarPct + "%";
+            }
           }
         }
       }
@@ -844,7 +867,7 @@
     }
     requestAnimationFrame(updateProgressLoop);
 
-    // 拖曳進度條（支援 DEJAVOU 與 揭曉 兩個階段）
+    // 拖曳進度條（支援開牌後直接拉回 DEJAVOU 片段！）
     function scrubToClientX(clientX) {
       const rect = shortsStage.getBoundingClientRect();
       if (!rect.width) return;
@@ -863,13 +886,20 @@
           }
         }
       } else {
-        if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0) {
-          if (pct < revealStartPct) {
-            revealStartPct = pct;
+        // 已開牌後：小於切換點 (revealStartPct) 就切回 DEJAVOU，大於等於則切到結果影片
+        if (pct < revealStartPct && introSwitchTime > 0.1 && revealStartPct > 0.5) {
+          showSegment("intro", false);
+          const ratio = pct / revealStartPct;
+          if (Number.isFinite(introVideo.duration) && introVideo.duration > 0) {
+            introVideo.currentTime = Math.max(0, Math.min(introSwitchTime, ratio * introSwitchTime));
           }
-          const span = Math.max(1, 100 - revealStartPct);
-          const ratio = (pct - revealStartPct) / span;
-          revealVideo.currentTime = Math.max(0, Math.min(revealVideo.duration, ratio * revealVideo.duration));
+        } else {
+          showSegment("reveal", false);
+          if (Number.isFinite(revealVideo.duration) && revealVideo.duration > 0) {
+            const span = Math.max(0.01, 100 - revealStartPct);
+            const ratio = Math.max(0, Math.min(1, (pct - revealStartPct) / span));
+            revealVideo.currentTime = ratio * revealVideo.duration;
+          }
         }
       }
     }
@@ -879,6 +909,11 @@
       e.preventDefault();
       isDraggingBar = true;
       progressContainer.classList.add("dragging");
+
+      const currentVid = (state === "REVEALING" && activeSegment === "reveal") ? revealVideo : introVideo;
+      wasPlayingBeforeDrag = !currentVid.paused && !currentVid.ended;
+      currentVid.pause();
+
       if (progressContainer.setPointerCapture) {
         try { progressContainer.setPointerCapture(e.pointerId); } catch (_) {}
       }
@@ -898,13 +933,16 @@
       if (e && progressContainer.releasePointerCapture) {
         try { progressContainer.releasePointerCapture(e.pointerId); } catch (_) {}
       }
+      if (wasPlayingBeforeDrag) {
+        const targetVid = (state === "REVEALING" && activeSegment === "reveal") ? revealVideo : introVideo;
+        targetVid.play().catch(() => {});
+      }
     };
     progressContainer.addEventListener("pointerup", endDrag);
     progressContainer.addEventListener("pointercancel", endDrag);
     window.addEventListener("pointerup", endDrag);
     progressContainer.addEventListener("click", (e) => e.stopPropagation());
 
-    // 啟動連續播放 DEJAVOU.mp4
     async function startIntroAutoplay() {
       introVideo.src = INTRO_VIDEO_URL;
       introVideo.loop = false;
@@ -922,14 +960,17 @@
     }
     startIntroAutoplay();
 
-    // 沒按暫停播到結束 -> 自動翻開 Joker
     introVideo.addEventListener("ended", () => {
       if (state === "PLAYING_INTRO") {
+        introSwitchTime = introVideo.duration || introVideo.currentTime;
         revealStartPct = currentBarPct;
         state = "REVEALING";
         updateGridDisplay();
         const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
         playVideoByUrl(BASE_URL + jokerFile);
+      } else if (state === "REVEALING" && activeSegment === "intro") {
+        revealVideo.currentTime = 0;
+        showSegment("reveal", true);
       }
     });
 
@@ -982,15 +1023,21 @@
 
     function resetTrickState() {
       state = "PLAYING_INTRO";
+      activeSegment = "intro";
       selectedSuit = "";
       selectedRank = "";
+
       revealVideo.pause();
       revealVideo.style.opacity = "0";
       revealVideo.style.pointerEvents = "none";
       revealVideo.removeAttribute("src");
 
+      introVideo.style.opacity = "1";
+      introVideo.style.pointerEvents = "auto";
+
       currentBarPct = 0;
       revealStartPct = 0;
+      introSwitchTime = 0;
       introScrubbedPastMax = false;
       progressFill.style.width = "0%";
       tinyIndicator.style.background = "transparent";
@@ -1046,6 +1093,8 @@
           selectedRank = RANKS[row * 3 + col];
         }
 
+        // 記下切換瞬間 DEJAVOU 停留的時間與進度百分比，方便之後進度條拖曳回來
+        introSwitchTime = introVideo.currentTime || 0;
         revealStartPct = currentBarPct;
         flashCenterIcon("play");
 
@@ -1064,25 +1113,29 @@
       revealVideo.load();
 
       const switchAndPlay = () => {
-        revealVideo.style.opacity = "1";
-        revealVideo.style.pointerEvents = "auto";
-        introVideo.pause();
-        revealVideo.play().catch((err) => console.warn("結果播放失敗:", err));
+        showSegment("reveal", true);
       };
 
       revealVideo.addEventListener("canplay", switchAndPlay, { once: true });
     }
 
-    revealVideo.addEventListener("click", () => {
+    // 開牌後無論畫面停在 DEJAVOU 段還是結果段，點擊皆可正常切換暫停/播放
+    function toggleRevealingPlayPause() {
       if (state !== "REVEALING") return;
-      if (revealVideo.paused) {
-        revealVideo.play();
+      const vid = activeSegment === "intro" ? introVideo : revealVideo;
+      if (vid.paused || vid.ended) {
+        if (vid.ended && activeSegment === "reveal") {
+          vid.currentTime = 0;
+        }
+        vid.play().catch(() => {});
         flashCenterIcon("play");
       } else {
-        revealVideo.pause();
+        vid.pause();
         flashCenterIcon("pause");
       }
-    });
+    }
+    introVideo.addEventListener("click", toggleRevealingPlayPause);
+    revealVideo.addEventListener("click", toggleRevealingPlayPause);
 
     document.getElementById("btnMuteToggle").addEventListener("click", (e) => {
       e.stopPropagation();
