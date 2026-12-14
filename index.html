@@ -27,19 +27,20 @@
     html, body {
       width: 100%;
       height: 100%;
-      height: 100dvh;
       overflow: hidden;
       background-color: var(--yt-bg);
       color: var(--yt-text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", "Noto Sans TC", sans-serif;
     }
 
+    /* 強制滿版貼合，解決分享到桌面下方黑色留白過大的問題 */
     .shorts-app {
+      position: fixed;
+      inset: 0;
       display: flex;
       flex-direction: column;
       width: 100%;
       height: 100%;
-      height: 100dvh;
       background: #000;
     }
 
@@ -76,7 +77,7 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 120px;
+      height: 110px;
       background: linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0) 100%);
       z-index: 4;
       pointer-events: none;
@@ -87,19 +88,19 @@
       bottom: 0;
       left: 0;
       right: 0;
-      height: 240px;
+      height: 220px;
       background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0) 100%);
       z-index: 4;
       pointer-events: none;
     }
 
-    /* 頂部列 */
+    /* 頂部 Shorts 導覽 */
     .shorts-top-bar {
       position: absolute;
       top: env(safe-area-inset-top, 6px);
       left: 0;
       right: 0;
-      height: 48px;
+      height: 46px;
       padding: 6px 14px;
       display: flex;
       align-items: center;
@@ -167,7 +168,7 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 15px;
+      gap: 14px;
       pointer-events: none;
     }
 
@@ -193,7 +194,7 @@
       justify-content: center;
       font-weight: 900;
       font-size: 12px;
-      margin-top: 4px;
+      margin-top: 2px;
       box-shadow: 0 2px 6px rgba(0,0,0,0.5);
     }
 
@@ -206,7 +207,7 @@
       z-index: 5;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
       pointer-events: none;
     }
 
@@ -247,7 +248,6 @@
 
     .video-caption {
       font-size: 14.5px;
-      font-weight: 400;
       line-height: 1.3;
       text-shadow: 0 1px 4px rgba(0,0,0,0.85);
       white-space: nowrap;
@@ -272,16 +272,30 @@
       text-overflow: ellipsis;
     }
 
-    /* 紅色進度條與圓點 */
-    .shorts-progress {
+    /* 可拖曳的紅色進度條（加大隱形觸控區以便手指抓取） */
+    .shorts-progress-touch {
       position: absolute;
-      bottom: 0;
+      bottom: -8px;
       left: 0;
       right: 0;
+      height: 24px;
+      z-index: 68;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+      touch-action: none;
+    }
+
+    .shorts-progress-track {
+      width: 100%;
       height: 3px;
-      background: rgba(255, 255, 255, 0.25);
-      z-index: 6;
-      pointer-events: none;
+      background: rgba(255, 255, 255, 0.28);
+      position: relative;
+      transition: height 0.1s ease;
+    }
+
+    .shorts-progress-touch.dragging .shorts-progress-track {
+      height: 5px;
     }
 
     .shorts-progress-fill {
@@ -294,30 +308,35 @@
     .shorts-progress-fill::after {
       content: "";
       position: absolute;
-      right: -4px;
+      right: -5px;
       top: 50%;
       transform: translateY(-50%);
-      width: 9px;
-      height: 9px;
+      width: 10px;
+      height: 10px;
       border-radius: 50%;
       background: var(--yt-red);
+      transition: transform 0.1s ease;
     }
 
-    /* 底部導覽列 */
+    .shorts-progress-touch.dragging .shorts-progress-fill::after {
+      transform: translateY(-50%) scale(1.45);
+    }
+
+    /* 緊湊的底部導覽列（大幅減少下方黑色佔比） */
     .shorts-bottom-nav {
-      height: calc(58px + env(safe-area-inset-bottom, 0px));
-      padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)) 14px;
+      padding: 6px 14px calc(max(6px, env(safe-area-inset-bottom, 6px) * 0.65)) 14px;
       background: #000000;
       display: flex;
       align-items: center;
       justify-content: center;
       z-index: 10;
+      flex-shrink: 0;
     }
 
     .nav-pill-bg {
       background: var(--yt-pill-nav);
-      border-radius: 24px;
-      height: 44px;
+      border-radius: 22px;
+      height: 40px;
       width: 100%;
       display: flex;
       align-items: center;
@@ -325,14 +344,14 @@
     }
 
     .nav-avatar {
-      width: 24px;
-      height: 24px;
+      width: 23px;
+      height: 23px;
       border-radius: 50%;
       background: linear-gradient(135deg, #6dd5fa, #2980b9);
       border: 1px solid rgba(255,255,255,0.6);
     }
 
-    /* 中央暫停/播放動畫 */
+    /* 中央 暫停/播放 動畫 */
     #centerFeedback {
       position: absolute;
       top: 50%;
@@ -361,20 +380,16 @@
     }
 
     /* =========================================
-       魔術師全螢幕隱形感應層 & 練習格線
+       全螢幕隱形感應層 & 練習格線
        ========================================= */
     #magicTouchLayer {
       position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      width: 100%;
-      height: 100%;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
       z-index: 55;
-      display: block;
       touch-action: manipulation;
-      transform: translateZ(0); /* 強制在 iOS 影片圖層之上繪製 */
+      transform: translateZ(0);
     }
 
     #magicTouchLayer.practice-mode {
@@ -384,7 +399,7 @@
     .practice-banner {
       display: none;
       position: fixed;
-      top: calc(env(safe-area-inset-top, 6px) + 52px);
+      top: calc(env(safe-area-inset-top, 6px) + 50px);
       left: 50%;
       transform: translateX(-50%);
       background: rgba(255, 204, 0, 0.95);
@@ -403,12 +418,15 @@
       display: block;
     }
 
+    .grid-stage-area {
+      position: relative;
+      flex: 1;
+      width: 100%;
+    }
+
     .grid-overlay {
       position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
+      inset: 0;
       width: 100%;
       height: 100%;
       display: none;
@@ -446,9 +464,28 @@
       pointer-events: none;
     }
 
+    /* 最底部「10」感應提示條（對齊底部導覽列） */
+    .grid-ten-bar {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      font-weight: 900;
+      color: #ffea00;
+      background: rgba(255, 234, 0, 0.18);
+      border-top: 2px dashed rgba(255, 234, 0, 0.9);
+      text-shadow: 0 2px 6px #000;
+      pointer-events: none;
+      flex-shrink: 0;
+    }
+
+    #magicTouchLayer.practice-mode .grid-ten-bar.active-ten {
+      display: flex;
+    }
+
     #tinyIndicator {
       position: fixed;
-      bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      bottom: calc(56px + env(safe-area-inset-bottom, 0px));
       right: 6px;
       width: 5px;
       height: 5px;
@@ -462,12 +499,12 @@
     #settingsModal {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.84);
+      background: rgba(0, 0, 0, 0.85);
       z-index: 100;
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 18px;
     }
 
     .settings-box {
@@ -476,7 +513,7 @@
       border-radius: 16px;
       width: 100%;
       max-width: 390px;
-      max-height: 88dvh;
+      max-height: 88vh;
       overflow-y: auto;
       padding: 20px;
       color: #fff;
@@ -490,7 +527,7 @@
     }
 
     .setting-item {
-      margin-bottom: 13px;
+      margin-bottom: 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -505,7 +542,7 @@
       background: #333;
       color: #fff;
       border: 1px solid #555;
-      width: 175px;
+      width: 170px;
       font-size: 13px;
     }
 
@@ -538,7 +575,7 @@
 <body>
 
   <div class="shorts-app">
-    <div class="shorts-stage">
+    <div class="shorts-stage" id="shortsStage">
       <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
       <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
 
@@ -571,23 +608,23 @@
       <!-- 右側互動鈕 -->
       <div class="shorts-right-actions">
         <div class="action-item">
-          <svg width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
           <span>6.6 萬</span>
         </div>
         <div class="action-item">
-          <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/></svg>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/></svg>
           <span>844</span>
         </div>
         <div class="action-item">
-          <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
           <span>75</span>
         </div>
         <div class="action-item">
-          <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l5 5-5 5"/><path d="M4 19v-2a7 7 0 0 1 7-7h9"/></svg>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l5 5-5 5"/><path d="M4 19v-2a7 7 0 0 1 7-7h9"/></svg>
           <span>分享</span>
         </div>
         <div class="action-item">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           <span>Remix</span>
         </div>
         <div class="sound-square" id="dispBadge">cw</div>
@@ -607,9 +644,11 @@
         </div>
       </div>
 
-      <!-- 紅色進度條 -->
-      <div class="shorts-progress">
-        <div class="shorts-progress-fill" id="progressFill"></div>
+      <!-- 可拖曳紅色進度條 -->
+      <div class="shorts-progress-touch" id="progressContainer">
+        <div class="shorts-progress-track">
+          <div class="shorts-progress-fill" id="progressFill"></div>
+        </div>
       </div>
 
       <!-- 中央 暫停/播放 圖示 -->
@@ -618,12 +657,12 @@
       </div>
     </div>
 
-    <!-- 底部導覽列 -->
-    <nav class="shorts-bottom-nav">
+    <!-- 緊湊底部導覽列 -->
+    <nav class="shorts-bottom-nav" id="bottomNav">
       <div class="nav-pill-bg">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><path d="M17.77 10.32l-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L5.5 14.9a3.74 3.74 0 0 0 3.5 6.62l8.5-4.5a3.74 3.74 0 0 0 .27-6.7z"/><polygon points="10 15 15 12 10 9 10 15" fill="white"/></svg>
-        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="white"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><path d="M17.77 10.32l-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L5.5 14.9a3.74 3.74 0 0 0 3.5 6.62l8.5-4.5a3.74 3.74 0 0 0 .27-6.7z"/><polygon points="10 15 15 12 10 9 10 15" fill="white"/></svg>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
         <div class="nav-avatar"></div>
       </div>
     </nav>
@@ -631,33 +670,37 @@
 
   <!-- 全螢幕隱形感應層 & 格線 -->
   <div id="magicTouchLayer">
-    <div class="practice-banner" id="practiceBanner">練習模式：第1下請點花色 (CHSD)</div>
+    <div class="practice-banner" id="practiceBanner">練習模式：點一下螢幕暫停</div>
 
-    <div class="grid-overlay grid-suit-2x2" id="gridSuit2x2">
-      <div class="grid-cell">♣ C</div>
-      <div class="grid-cell">♥ H</div>
-      <div class="grid-cell">♠ S</div>
-      <div class="grid-cell">♦ D</div>
+    <div class="grid-stage-area">
+      <div class="grid-overlay grid-suit-2x2" id="gridSuit2x2">
+        <div class="grid-cell">♣ C</div>
+        <div class="grid-cell">♥ H</div>
+        <div class="grid-cell">♠ S</div>
+        <div class="grid-cell">♦ D</div>
+      </div>
+
+      <div class="grid-overlay grid-suit-4cols" id="gridSuit4Cols">
+        <div class="grid-cell">♣ C</div>
+        <div class="grid-cell">♥ H</div>
+        <div class="grid-cell">♠ S</div>
+        <div class="grid-cell">♦ D</div>
+      </div>
+
+      <div class="grid-overlay grid-rank-12" id="gridRank12">
+        <div class="grid-cell">1</div><div class="grid-cell">2</div><div class="grid-cell">3</div>
+        <div class="grid-cell">4</div><div class="grid-cell">5</div><div class="grid-cell">6</div>
+        <div class="grid-cell">7</div><div class="grid-cell">8</div><div class="grid-cell">9</div>
+        <div class="grid-cell">J</div><div class="grid-cell">Q</div><div class="grid-cell">K</div>
+      </div>
     </div>
 
-    <div class="grid-overlay grid-suit-4cols" id="gridSuit4Cols">
-      <div class="grid-cell">♣ C</div>
-      <div class="grid-cell">♥ H</div>
-      <div class="grid-cell">♠ S</div>
-      <div class="grid-cell">♦ D</div>
-    </div>
-
-    <div class="grid-overlay grid-rank-12" id="gridRank12">
-      <div class="grid-cell">1</div><div class="grid-cell">2</div><div class="grid-cell">3</div>
-      <div class="grid-cell">4</div><div class="grid-cell">5</div><div class="grid-cell">6</div>
-      <div class="grid-cell">7</div><div class="grid-cell">8</div><div class="grid-cell">9</div>
-      <div class="grid-cell">J</div><div class="grid-cell">Q</div><div class="grid-cell">K</div>
-    </div>
+    <div class="grid-ten-bar" id="gridTenBar">點此處為 10</div>
   </div>
 
   <div id="tinyIndicator"></div>
 
-  <!-- 設定面板 -->
+  <!-- 魔術師控制台 -->
   <div id="settingsModal">
     <div class="settings-box">
       <h3>🎩 魔術師控制台</h3>
@@ -673,8 +716,19 @@
         </select>
       </div>
       <div class="setting-item">
-        <span>第1下點擊同時暫停影片</span>
-        <input type="checkbox" id="optPauseOnFirst" checked />
+        <span>底部導覽列設為「10」</span>
+        <input type="checkbox" id="optEnableTen" checked />
+      </div>
+      <div class="setting-item">
+        <span>10 的影片檔名格式</span>
+        <select id="optTenCode">
+          <option value="10">10S.mp4 (數字 10)</option>
+          <option value="T">TS.mp4 (英文 T)</option>
+        </select>
+      </div>
+      <div class="setting-item">
+        <span>鬼牌(未按到底)檔名</span>
+        <input type="text" id="optJokerName" value="JOKER.mp4" />
       </div>
       <div class="setting-item">
         <span>影片比例模式</span>
@@ -686,10 +740,6 @@
       <div class="setting-item">
         <span>右下角微弱確認點</span>
         <input type="checkbox" id="optDot" checked />
-      </div>
-      <div class="setting-item">
-        <span>開場影片自動循環</span>
-        <input type="checkbox" id="optLoopIntro" />
       </div>
       <div class="setting-item">
         <span>頻道帳號</span>
@@ -709,12 +759,16 @@
   <script>
     const BASE_URL = "https://raw.githubusercontent.com/WHQJonathan/video-prediction/main/CardPackage/";
     const INTRO_VIDEO_URL = BASE_URL + "DEJAVOU.mp4";
+    const INTRO_PROGRESS_MAX = 70; // 開場影片佔進度條前 70%，剩下 30%~100% 給結果或鬼牌接續
 
     const SUITS = ["C", "H", "S", "D"];
     const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "J", "Q", "K"];
 
+    const shortsStage = document.getElementById("shortsStage");
+    const bottomNav = document.getElementById("bottomNav");
     const introVideo = document.getElementById("introVideo");
     const revealVideo = document.getElementById("revealVideo");
+    const progressContainer = document.getElementById("progressContainer");
     const progressFill = document.getElementById("progressFill");
     const magicTouchLayer = document.getElementById("magicTouchLayer");
     const practiceBanner = document.getElementById("practiceBanner");
@@ -727,32 +781,41 @@
     const gridSuit2x2 = document.getElementById("gridSuit2x2");
     const gridSuit4Cols = document.getElementById("gridSuit4Cols");
     const gridRank12 = document.getElementById("gridRank12");
+    const gridTenBar = document.getElementById("gridTenBar");
 
     const settingsModal = document.getElementById("settingsModal");
     const optPractice = document.getElementById("optPractice");
     const optSuitLayout = document.getElementById("optSuitLayout");
-    const optPauseOnFirst = document.getElementById("optPauseOnFirst");
+    const optEnableTen = document.getElementById("optEnableTen");
+    const optTenCode = document.getElementById("optTenCode");
+    const optJokerName = document.getElementById("optJokerName");
     const optVideoFit = document.getElementById("optVideoFit");
     const optDot = document.getElementById("optDot");
-    const optLoopIntro = document.getElementById("optLoopIntro");
     const optHandle = document.getElementById("optHandle");
     const optCaption = document.getElementById("optCaption");
 
     const SVG_PLAY = `<svg width="32" height="32" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
     const SVG_PAUSE = `<svg width="30" height="30" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 
-    let state = "WAIT_SUIT"; // WAIT_SUIT | WAIT_RANK | REVEALING
+    // 狀態機:
+    // PLAYING_INTRO (連續播放中，若都沒按直到結束就翻開 Joker)
+    // -> WAIT_SUIT (按了暫停，等第1下花色 - 假裝沒反應)
+    // -> WAIT_RANK (等第2下點數 - 再按一次並播放)
+    // -> REVEALING (播放指定牌或鬼牌)
+    let state = "PLAYING_INTRO";
     let selectedSuit = "";
     let selectedRank = "";
     let lastTapTime = 0;
     let feedbackTimer = null;
 
-    // 連續進度條狀態變數
     let currentBarPct = 0;
     let revealStartPct = 0;
+    let isDraggingBar = false;
+    let introScrubbedPastMax = false;
 
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
     if (localStorage.getItem("yt_caption")) optCaption.value = localStorage.getItem("yt_caption");
+    if (localStorage.getItem("yt_joker")) optJokerName.value = localStorage.getItem("yt_joker");
     applyFakeMetadata();
 
     function applyFakeMetadata() {
@@ -765,29 +828,82 @@
       document.getElementById("dispBadge").textContent = shortMark;
     }
 
-    // 60fps 平滑進度條迴圈（暫停時自動凍結，繼續播放時從原地接續）
+    // 60fps 平滑進度條（暫停時停止，繼續播放或拖曳時接續）
     function updateProgressLoop() {
-      if (state !== "REVEALING") {
-        if (introVideo.duration && !introVideo.paused && !introVideo.ended) {
-          // 開場影片對應前 60%，保留空間給結果影片接續跑完
-          currentBarPct = Math.min(60, (introVideo.currentTime / introVideo.duration) * 60);
-          progressFill.style.width = currentBarPct + "%";
-        }
-      } else {
-        if (revealVideo.duration && !revealVideo.paused && !revealVideo.ended) {
-          // 結果影片從第 2 下點擊當下的進度 (revealStartPct) 無縫接續到 100%
-          const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
-          currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
-          progressFill.style.width = currentBarPct + "%";
+      if (!isDraggingBar) {
+        if (state !== "REVEALING") {
+          if (introVideo.duration && !introVideo.paused && !introVideo.ended) {
+            const mapped = Math.min(INTRO_PROGRESS_MAX, (introVideo.currentTime / introVideo.duration) * INTRO_PROGRESS_MAX);
+            currentBarPct = introScrubbedPastMax ? Math.max(currentBarPct, mapped) : mapped;
+            progressFill.style.width = currentBarPct + "%";
+          }
+        } else {
+          if (revealVideo.duration && !revealVideo.paused && !revealVideo.ended) {
+            const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
+            currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
+            progressFill.style.width = currentBarPct + "%";
+          }
         }
       }
       requestAnimationFrame(updateProgressLoop);
     }
     requestAnimationFrame(updateProgressLoop);
 
+    // 拖曳進度條邏輯
+    function scrubToClientX(clientX) {
+      const rect = shortsStage.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+      currentBarPct = pct;
+      progressFill.style.width = pct + "%";
+
+      if (state !== "REVEALING") {
+        if (introVideo.duration) {
+          if (pct <= INTRO_PROGRESS_MAX) {
+            introScrubbedPastMax = false;
+            introVideo.currentTime = (pct / INTRO_PROGRESS_MAX) * introVideo.duration;
+          } else {
+            introScrubbedPastMax = true;
+            introVideo.currentTime = Math.max(0, introVideo.duration - 0.15);
+          }
+        }
+      } else {
+        if (revealVideo.duration) {
+          if (pct < revealStartPct) {
+            revealStartPct = pct;
+          }
+          const span = Math.max(1, 100 - revealStartPct);
+          const ratio = (pct - revealStartPct) / span;
+          revealVideo.currentTime = Math.max(0, Math.min(revealVideo.duration, ratio * revealVideo.duration));
+        }
+      }
+    }
+
+    progressContainer.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      isDraggingBar = true;
+      progressContainer.classList.add("dragging");
+      scrubToClientX(e.clientX);
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!isDraggingBar) return;
+      scrubToClientX(e.clientX);
+    });
+
+    const endDrag = () => {
+      if (!isDraggingBar) return;
+      isDraggingBar = false;
+      progressContainer.classList.remove("dragging");
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    progressContainer.addEventListener("click", (e) => e.stopPropagation());
+
+    // 啟動連續播放 DEJAVOU.mp4
     async function startIntroAutoplay() {
       introVideo.src = INTRO_VIDEO_URL;
-      introVideo.loop = optLoopIntro.checked;
+      introVideo.loop = false;
       introVideo.muted = false;
       try {
         await introVideo.play();
@@ -802,6 +918,17 @@
     }
     startIntroAutoplay();
 
+    // 若魔術師全程都沒按暫停，開場影片播完直接翻開 Joker！
+    introVideo.addEventListener("ended", () => {
+      if (state === "PLAYING_INTRO") {
+        revealStartPct = currentBarPct;
+        state = "REVEALING";
+        updateGridDisplay();
+        const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
+        playVideoByUrl(BASE_URL + jokerFile);
+      }
+    });
+
     function flashCenterIcon(type) {
       feedbackIconBox.innerHTML = type === "pause" ? SVG_PAUSE : SVG_PLAY;
       centerFeedback.classList.add("show");
@@ -815,6 +942,7 @@
       gridSuit2x2.classList.remove("active-grid");
       gridSuit4Cols.classList.remove("active-grid");
       gridRank12.classList.remove("active-grid");
+      gridTenBar.classList.remove("active-ten");
 
       if (state === "REVEALING") {
         magicTouchLayer.style.display = "none";
@@ -822,20 +950,27 @@
         return;
       }
 
-      magicTouchLayer.style.display = "block";
+      // 對齊底部導覽列高度給 10 提示區
+      gridTenBar.style.height = bottomNav.getBoundingClientRect().height + "px";
+      magicTouchLayer.style.display = "flex";
 
       if (optPractice.checked) {
         magicTouchLayer.classList.add("practice-mode");
-        if (state === "WAIT_SUIT") {
-          practiceBanner.textContent = "練習模式：第1下請點花色 (CHSD)";
+        if (state === "PLAYING_INTRO") {
+          practiceBanner.textContent = "練習模式：點一下螢幕暫停 (不按將出 Joker)";
+        } else if (state === "WAIT_SUIT") {
+          practiceBanner.textContent = "已暫停：點第1下花色 (假裝沒反應)";
           if (optSuitLayout.value === "2x2") {
             gridSuit2x2.classList.add("active-grid");
           } else {
             gridSuit4Cols.classList.add("active-grid");
           }
         } else if (state === "WAIT_RANK") {
-          practiceBanner.textContent = `已選 [${selectedSuit}]：第2下請點12宮格`;
+          practiceBanner.textContent = `已選 [${selectedSuit}]：點第2下點數開始播放`;
           gridRank12.classList.add("active-grid");
+          if (optEnableTen.checked) {
+            gridTenBar.classList.add("active-ten");
+          }
         }
       } else {
         magicTouchLayer.classList.remove("practice-mode");
@@ -843,7 +978,7 @@
     }
 
     function resetTrickState() {
-      state = "WAIT_SUIT";
+      state = "PLAYING_INTRO";
       selectedSuit = "";
       selectedRank = "";
       revealVideo.pause();
@@ -853,6 +988,7 @@
 
       currentBarPct = 0;
       revealStartPct = 0;
+      introScrubbedPastMax = false;
       progressFill.style.width = "0%";
       tinyIndicator.style.background = "transparent";
 
@@ -861,34 +997,39 @@
       updateGridDisplay();
     }
 
-    // 魔術點擊偵測
+    // 魔術師觸控狀態機
     magicTouchLayer.addEventListener("click", (e) => {
       if (state === "REVEALING") return;
 
       const now = Date.now();
-      if (now - lastTapTime < 220) return;
+      if (now - lastTapTime < 200) return;
       lastTapTime = now;
 
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const stageRect = shortsStage.getBoundingClientRect();
+      const navRect = bottomNav.getBoundingClientRect();
       const x = e.clientX;
       const y = e.clientY;
 
-      if (state === "WAIT_SUIT") {
+      if (state === "PLAYING_INTRO") {
+        // 動作 1：魔術師按下暫停
+        introVideo.pause();
+        flashCenterIcon("pause");
+        state = "WAIT_SUIT";
+        if (navigator.vibrate) navigator.vibrate(20);
+        updateGridDisplay();
+
+      } else if (state === "WAIT_SUIT") {
+        // 動作 2：點擊花色（假裝按一次沒反應，維持暫停、不顯示播放鍵）
+        const relW = window.innerWidth;
+        const relH = stageRect.height || window.innerHeight;
         if (optSuitLayout.value === "2x2") {
-          const col = x < w / 2 ? 0 : 1;
-          const row = y < h / 2 ? 0 : 1;
+          const col = x < relW / 2 ? 0 : 1;
+          const row = y < relH / 2 ? 0 : 1;
           selectedSuit = SUITS[row * 2 + col];
         } else {
-          const col = Math.min(3, Math.floor((x / w) * 4));
+          const col = Math.min(3, Math.floor((x / relW) * 4));
           selectedSuit = SUITS[col];
         }
-
-        // 第1下：暫停影片（進度條同時凍結）並閃現暫停鍵
-        if (optPauseOnFirst.checked) {
-          introVideo.pause();
-        }
-        flashCenterIcon("pause");
 
         state = "WAIT_RANK";
         if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.45)";
@@ -896,14 +1037,17 @@
         updateGridDisplay();
 
       } else if (state === "WAIT_RANK") {
-        const col = Math.min(2, Math.floor((x / w) * 3));
-        const row = Math.min(3, Math.floor((y / h) * 4));
-        selectedRank = RANKS[row * 3 + col];
+        // 動作 3：再按一次選點數 -> 閃出播放鍵並接續播放
+        if (optEnableTen.checked && y >= navRect.top) {
+          selectedRank = optTenCode.value; // "10" 或 "T"
+        } else {
+          const clampedY = Math.max(stageRect.top, Math.min(stageRect.bottom - 1, y));
+          const col = Math.min(2, Math.floor((x / stageRect.width) * 3));
+          const row = Math.min(3, Math.floor(((clampedY - stageRect.top) / stageRect.height) * 4));
+          selectedRank = RANKS[row * 3 + col];
+        }
 
-        // 鎖定目前暫停的進度百分比，作為結果影片的起跑點
         revealStartPct = currentBarPct;
-
-        // 第2下：閃現播放鍵，並接續播放結果影片
         flashCenterIcon("play");
 
         state = "REVEALING";
@@ -911,12 +1055,11 @@
         if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
         updateGridDisplay();
 
-        playResultVideo(selectedRank, selectedSuit);
+        playVideoByUrl(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`);
       }
     });
 
-    function playResultVideo(rank, suit) {
-      const targetUrl = `${BASE_URL}${rank}${suit}.mp4`;
+    function playVideoByUrl(targetUrl) {
       revealVideo.muted = introVideo.muted;
       revealVideo.src = targetUrl;
       revealVideo.load();
@@ -931,7 +1074,7 @@
       revealVideo.addEventListener("canplay", switchAndPlay, { once: true });
     }
 
-    // 結果影片播放期間，點擊畫面可正常暫停/播放（進度條同步暫停與接續）
+    // 開牌影片播放後，點擊畫面可正常暫停/播放
     revealVideo.addEventListener("click", () => {
       if (state !== "REVEALING") return;
       if (revealVideo.paused) {
@@ -965,7 +1108,6 @@
     secretLongPress.addEventListener("mousedown", startPress);
     secretLongPress.addEventListener("mouseup", cancelPress);
 
-    // 開啟練習模式時，若已經處於開牌狀態，自動重置為待機讓格子立刻顯示
     optPractice.addEventListener("change", () => {
       if (optPractice.checked && state === "REVEALING") {
         resetTrickState();
@@ -975,7 +1117,7 @@
     });
 
     optSuitLayout.addEventListener("change", updateGridDisplay);
-    optLoopIntro.addEventListener("change", () => { introVideo.loop = optLoopIntro.checked; });
+    optEnableTen.addEventListener("change", updateGridDisplay);
     optVideoFit.addEventListener("change", () => {
       const isContain = optVideoFit.value === "contain";
       introVideo.classList.toggle("fit-contain", isContain);
@@ -989,6 +1131,9 @@
     optCaption.addEventListener("input", () => {
       localStorage.setItem("yt_caption", optCaption.value);
       applyFakeMetadata();
+    });
+    optJokerName.addEventListener("input", () => {
+      localStorage.setItem("yt_joker", optJokerName.value);
     });
 
     document.getElementById("btnCloseSettings").addEventListener("click", () => {
