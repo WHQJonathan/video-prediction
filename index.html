@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>YouTube - 心靈感應撲克牌預言</title>
+  <style>
+    :root {
+      --yt-bg: #0f0f0f;
+      --yt-surface: #272727;
+      --yt-text: #f1f1f1;
+      --yt-subtext: #aaaaaa;
+      --yt-red: #ff0000;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      font-family: "Roboto", "Noto Sans TC", Arial, sans-serif;
+      background-color: var(--yt-bg);
+      color: var(--yt-text);
+      overflow-x: hidden;
+      min-height: 100vh;
+    }
+
+    /* 頂部 YouTube 導覽列 */
+    .yt-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: var(--yt-bg);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .yt-logo-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: 19px;
+      letter-spacing: -0.5px;
+      cursor: pointer;
+    }
+
+    .yt-logo-icon {
+      width: 28px;
+      height: 20px;
+      background: var(--yt-red);
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .yt-logo-triangle {
+      width: 0;
+      height: 0;
+      border-left: 8px solid #fff;
+      border-top: 5px solid transparent;
+      border-bottom: 5px solid transparent;
+      margin-left: 2px;
+    }
+
+    .yt-header-actions {
+      display: flex;
+      gap: 18px;
+      align-items: center;
+      color: var(--yt-text);
+      font-size: 18px;
+    }
+
+    .yt-avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #3ea6ff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: bold;
+      color: #000;
+    }
+
+    /* 影片播放器區塊 */
+    .player-wrapper {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      overflow: hidden;
+    }
+
+    video {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+
+    #revealVideo {
+      opacity: 0;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    #introVideo {
+      z-index: 1;
+    }
+
+    /* 初始播放按鈕遮罩（符合瀏覽器音效播放規範） */
+    .start-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .play-circle {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.75);
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .play-triangle {
+      width: 0;
+      height: 0;
+      border-left: 22px solid #fff;
+      border-top: 13px solid transparent;
+      border-bottom: 13px solid transparent;
+      margin-left: 5px;
+    }
+
+    /* 假 YouTube 進度條 */
+    .yt-progress-bar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.25);
+      z-index: 4;
+    }
+
+    .yt-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--yt-red);
+      transition: width 0.2s linear;
+    }
+
+    /* 下方 YouTube 資訊區 */
+    .yt-info {
+      padding: 14px 16px;
+    }
+
+    .yt-title {
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.35;
+      margin-bottom: 6px;
+    }
+
+    .yt-meta {
+      font-size: 12px;
+      color: var(--yt-subtext);
+      margin-bottom: 14px;
+    }
+
+    .yt-channel-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+
+    .yt-channel-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .yt-channel-pic {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+    }
+
+    .yt-channel-name {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .yt-subs {
+      font-size: 12px;
+      color: var(--yt-subtext);
+    }
+
+    .yt-sub-btn {
+      background: #f1f1f1;
+      color: #0f0f0f;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 18px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .yt-actions-scroll {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #272727;
+    }
+
+    .yt-pill {
+      background: var(--yt-surface);
+      color: var(--yt-text);
+      padding: 7px 14px;
+      border-radius: 18px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    /* 假推薦影片列表 */
+    .yt-up-next {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .yt-rec-card {
+      display: flex;
+      gap: 12px;
+    }
+
+    .yt-rec-thumb {
+      width: 148px;
+      height: 84px;
+      border-radius: 8px;
+      background: #222;
+      flex-shrink: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 4px 6px;
+      font-size: 11px;
+      color: #fff;
+      background-image: linear-gradient(135deg, #1f1f1f 0%, #333 100%);
+    }
+
+    .yt-rec-info h4 {
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.3;
+      margin-bottom: 4px;
+    }
+
+    .yt-rec-info p {
+      font-size: 12px;
+      color: var(--yt-subtext);
+    }
+
+    /* =========================================
+       魔術師全螢幕隱形感應層 (核心觸控區)
+       ========================================= */
+    #magicTouchLayer {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none; /* 開始播放後才開啟 */
+      touch-action: manipulation;
+    }
+
+    /* 練習模式可視化格線 */
+    #magicTouchLayer.practice-mode {
+      background: rgba(0, 0, 0, 0.25);
+    }
+
+    .grid-overlay {
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+
+    #magicTouchLayer.practice-mode .grid-overlay.active-grid {
+      display: grid;
+    }
+
+    /* 4等分：2x2 田字格 */
+    .grid-suit-2x2 {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+    }
+
+    /* 4等分：4直欄 */
+    .grid-suit-4cols {
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: 1fr;
+    }
+
+    /* 12宮格：3欄 x 4列 */
+    .grid-rank-12 {
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(4, 1fr);
+    }
+
+    .grid-cell {
+      border: 1px dashed rgba(255, 255, 255, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+      font-weight: bold;
+      color: rgba(255, 255, 255, 0.75);
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+      pointer-events: none;
+    }
+
+    /* 極微小的狀態提示點 (僅魔術師仔細看才看得到，可關閉) */
+    #tinyIndicator {
+      position: fixed;
+      bottom: 6px;
+      right: 6px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: transparent;
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    /* 魔術師設定面板 (長按 YouTube Logo 1.5 秒開啟) */
+    #settingsModal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.85);
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .settings-box {
+      background: #1f1f1f;
+      border: 1px solid #333;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 380px;
+      padding: 20px;
+      color: #fff;
+    }
+
+    .settings-box h3 {
+      margin-bottom: 14px;
+      font-size: 18px;
+      border-bottom: 1px solid #333;
+      padding-bottom: 8px;
+    }
+
+    .setting-item {
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+    }
+
+    .setting-item select,
+    .setting-item input[type="checkbox"] {
+      padding: 6px;
+      border-radius: 6px;
+      background: #333;
+      color: #fff;
+      border: 1px solid #555;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .btn {
+      flex: 1;
+      padding: 10px;
+      border: none;
+      border-radius: 8px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    .btn-primary { background: #3ea6ff; color: #000; }
+    .btn-danger { background: #ff4e45; color: #fff; }
+  </style>
+</head>
+<body>
+
+  <!-- 頂部 YouTube 導覽列 -->
+  <header class="yt-header">
+    <!-- 長按此 Logo 1.2 秒可叫出設定/重置選單 -->
+    <div class="yt-logo-btn" id="secretMenuTrigger">
+      <div class="yt-logo-icon"><div class="yt-logo-triangle"></div></div>
+      <span>YouTube</span>
+    </div>
+    <div class="yt-header-actions">
+      <span>🔍</span>
+      <div class="yt-avatar">M</div>
+    </div>
+  </header>
+
+  <!-- 影片播放區 -->
+  <div class="player-wrapper">
+    <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
+    <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
+
+    <!-- 初始點擊播放鈕 -->
+    <div class="start-overlay" id="startOverlay">
+      <div class="play-circle">
+        <div class="play-triangle"></div>
+      </div>
+    </div>
+
+    <div class="yt-progress-bar">
+      <div class="yt-progress-fill" id="progressFill"></div>
+    </div>
+  </div>
+
+  <!-- YouTube 假資訊與推薦列表 -->
+  <section class="yt-info">
+    <div class="yt-title" id="videoTitle">【心靈預言】這支影片早已預知你心裡想的那張牌！</div>
+    <div class="yt-meta">觀看次數：128萬次 · 2天前</div>
+
+    <div class="yt-channel-row">
+      <div class="yt-channel-left">
+        <div class="yt-channel-pic">J</div>
+        <div>
+          <div class="yt-channel-name">Jonathan Magic</div>
+          <div class="yt-subs">45.2萬位訂閱者</div>
+        </div>
+      </div>
+      <button class="yt-sub-btn">訂閱</button>
+    </div>
+
+    <div class="yt-actions-scroll">
+      <div class="yt-pill">👍 8.4萬</div>
+      <div class="yt-pill">👎</div>
+      <div class="yt-pill">↪ 分享</div>
+      <div class="yt-pill">⬇ 下載</div>
+      <div class="yt-pill">✂ 剪輯</div>
+    </div>
+  </section>
+
+  <section class="yt-up-next">
+    <div class="yt-rec-card">
+      <div class="yt-rec-thumb">12:34</div>
+      <div class="yt-rec-info">
+        <h4>街頭實測！路人隨機想一張牌竟然完全命中？</h4>
+        <p>Magic Lab · 觀看次數 89萬次</p>
+      </div>
+    </div>
+    <div class="yt-rec-card">
+      <div class="yt-rec-thumb">08:15</div>
+      <div class="yt-rec-info">
+        <h4>不可能的撲克牌預言！心理學還是魔術？</h4>
+        <p>Card Mastery · 觀看次數 34萬次</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 隱形全螢幕觸控層 -->
+  <div id="magicTouchLayer">
+    <!-- 花色 2x2 -->
+    <div class="grid-overlay grid-suit-2x2" id="gridSuit2x2">
+      <div class="grid-cell">♣ C</div>
+      <div class="grid-cell">♥ H</div>
+      <div class="grid-cell">♠ S</div>
+      <div class="grid-cell">♦ D</div>
+    </div>
+    <!-- 花色 4直欄 -->
+    <div class="grid-overlay grid-suit-4cols" id="gridSuit4Cols">
+      <div class="grid-cell">♣ C</div>
+      <div class="grid-cell">♥ H</div>
+      <div class="grid-cell">♠ S</div>
+      <div class="grid-cell">♦ D</div>
+    </div>
+    <!-- 點數 12宮格 -->
+    <div class="grid-overlay grid-rank-12" id="gridRank12">
+      <div class="grid-cell">1</div><div class="grid-cell">2</div><div class="grid-cell">3</div>
+      <div class="grid-cell">4</div><div class="grid-cell">5</div><div class="grid-cell">6</div>
+      <div class="grid-cell">7</div><div class="grid-cell">8</div><div class="grid-cell">9</div>
+      <div class="grid-cell">J</div><div class="grid-cell">Q</div><div class="grid-cell">K</div>
+    </div>
+  </div>
+
+  <!-- 右下角微小狀態指示點 -->
+  <div id="tinyIndicator"></div>
+
+  <!-- 魔術師設定後台 -->
+  <div id="settingsModal">
+    <div class="settings-box">
+      <h3>🎩 魔術師控制台</h3>
+      <div class="setting-item">
+        <span>練習模式 (顯示格線)</span>
+        <input type="checkbox" id="optPractice" />
+      </div>
+      <div class="setting-item">
+        <span>花色四等分排列方式</span>
+        <select id="optSuitLayout">
+          <option value="2x2">田字 2x2 (左上C 右上H / 左下S 右下D)</option>
+          <option value="4cols">直排 4欄 (由左至右 C | H | S | D)</option>
+        </select>
+      </div>
+      <div class="setting-item">
+        <span>右下角微弱確認點</span>
+        <input type="checkbox" id="optDot" checked />
+      </div>
+      <div class="setting-item">
+        <span>開場影片自動循環</span>
+        <input type="checkbox" id="optLoopIntro" />
+      </div>
+      <p style="font-size: 12px; color: #aaa; line-height: 1.5; margin-top: 8px;">
+        💡 操作提示：<br>
+        1. 點播放開始放 DEJAVOU.mp4<br>
+        2. <b>第1下</b>點擊螢幕選花色 (CHSD)<br>
+        3. <b>第2下</b>點擊螢幕選點數 (12宮格)<br>
+        4. 長按左上角 <b>YouTube Logo</b> 可隨時叫出此選單或重置。
+      </p>
+      <div class="btn-row">
+        <button class="btn btn-danger" id="btnResetTrick">重置魔術</button>
+        <button class="btn btn-primary" id="btnCloseSettings">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. 影片路徑設定 (已自動將 github blob 轉為 raw 直連)
+    // ==========================================
+    const BASE_URL = "https://raw.githubusercontent.com/WHQJonathan/video-prediction/main/CardPackage/";
+    const INTRO_VIDEO_URL = BASE_URL + "DEJAVOU.mp4";
+
+    // 花色與12宮格定義
+    const SUITS = ["C", "H", "S", "D"];
+    const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "J", "Q", "K"];
+
+    // DOM 元素
+    const introVideo = document.getElementById("introVideo");
+    const revealVideo = document.getElementById("revealVideo");
+    const startOverlay = document.getElementById("startOverlay");
+    const progressFill = document.getElementById("progressFill");
+    const magicTouchLayer = document.getElementById("magicTouchLayer");
+    const tinyIndicator = document.getElementById("tinyIndicator");
+
+    const gridSuit2x2 = document.getElementById("gridSuit2x2");
+    const gridSuit4Cols = document.getElementById("gridSuit4Cols");
+    const gridRank12 = document.getElementById("gridRank12");
+
+    // 設定項
+    const settingsModal = document.getElementById("settingsModal");
+    const optPractice = document.getElementById("optPractice");
+    const optSuitLayout = document.getElementById("optSuitLayout");
+    const optDot = document.getElementById("optDot");
+    const optLoopIntro = document.getElementById("optLoopIntro");
+
+    // 狀態管理: 'IDLE' -> 'WAIT_SUIT' -> 'WAIT_RANK' -> 'REVEALING'
+    let state = "IDLE";
+    let selectedSuit = "";
+    let selectedRank = "";
+    let lastTapTime = 0;
+
+    // 初始化載入開場影片
+    function initIntro() {
+      introVideo.src = INTRO_VIDEO_URL;
+      introVideo.loop = optLoopIntro.checked;
+      introVideo.load();
+    }
+    initIntro();
+
+    // 更新可視化格線
+    function updateGridDisplay() {
+      gridSuit2x2.classList.remove("active-grid");
+      gridSuit4Cols.classList.remove("active-grid");
+      gridRank12.classList.remove("active-grid");
+
+      if (optPractice.checked) {
+        magicTouchLayer.classList.add("practice-mode");
+      } else {
+        magicTouchLayer.classList.remove("practice-mode");
+      }
+
+      if (state === "WAIT_SUIT") {
+        if (optSuitLayout.value === "2x2") {
+          gridSuit2x2.classList.add("active-grid");
+        } else {
+          gridSuit4Cols.classList.add("active-grid");
+        }
+      } else if (state === "WAIT_RANK") {
+        gridRank12.classList.add("active-grid");
+      }
+    }
+
+    // 進度條更新
+    function bindProgress(videoEl) {
+      videoEl.addEventListener("timeupdate", () => {
+        if (!videoEl.duration) return;
+        // 只有目前顯示的影片才更新進度條
+        if ((videoEl === introVideo && state !== "REVEALING") ||
+            (videoEl === revealVideo && state === "REVEALING")) {
+          const pct = (videoEl.currentTime / videoEl.duration) * 100;
+          progressFill.style.width = pct + "%";
+        }
+      });
+    }
+    bindProgress(introVideo);
+    bindProgress(revealVideo);
+
+    // 開始播放開場影片
+    startOverlay.addEventListener("click", (e) => {
+      e.stopPropagation();
+      startOverlay.style.display = "none";
+      introVideo.play().catch((err) => console.warn("播放受限:", err));
+
+      state = "WAIT_SUIT";
+      magicTouchLayer.style.display = "block";
+      lastTapTime = Date.now();
+      updateGridDisplay();
+    });
+
+    // 觸控感應層點擊邏輯
+    magicTouchLayer.addEventListener("click", (e) => {
+      const now = Date.now();
+      // 防止誤觸雙擊 (250ms 冷卻)
+      if (now - lastTapTime < 250) return;
+      lastTapTime = now;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const x = e.clientX;
+      const y = e.clientY;
+
+      if (state === "WAIT_SUIT") {
+        // 判斷花色 (CHSD)
+        if (optSuitLayout.value === "2x2") {
+          const col = x < w / 2 ? 0 : 1;
+          const row = y < h / 2 ? 0 : 1;
+          const index = row * 2 + col; // 0:C, 1:H, 2:S, 3:D
+          selectedSuit = SUITS[index];
+        } else {
+          const col = Math.min(3, Math.floor((x / w) * 4)); // 0:C, 1:H, 2:S, 3:D
+          selectedSuit = SUITS[col];
+        }
+
+        // 切換到等待點數
+        state = "WAIT_RANK";
+        if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.35)";
+        if (navigator.vibrate) navigator.vibrate(25); // Android 輕微震動回饋
+        updateGridDisplay();
+
+      } else if (state === "WAIT_RANK") {
+        // 判斷 12 宮格 (3欄 x 4列)
+        const col = Math.min(2, Math.floor((x / w) * 3));
+        const row = Math.min(3, Math.floor((y / h) * 4));
+        const index = row * 3 + col;
+        selectedRank = RANKS[index];
+
+        state = "REVEALING";
+        magicTouchLayer.style.display = "none";
+        tinyIndicator.style.background = "transparent";
+        if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
+
+        playResultVideo(selectedRank, selectedSuit);
+      }
+    });
+
+    // 無縫播放結果影片
+    function playResultVideo(rank, suit) {
+      const targetUrl = `${BASE_URL}${rank}${suit}.mp4`;
+      console.log("準備播放預言結果:", targetUrl);
+
+      revealVideo.src = targetUrl;
+      revealVideo.load();
+
+      const switchAndPlay = () => {
+        revealVideo.style.opacity = "1";
+        revealVideo.style.pointerEvents = "auto";
+        introVideo.pause();
+        revealVideo.play().catch((err) => console.warn("結果播放失敗:", err));
+      };
+
+      // 當影片準備好能順暢播放時才切換畫面，避免黑屏
+      revealVideo.addEventListener("canplay", switchAndPlay, { once: true });
+    }
+
+    // ==========================================
+    // 隱藏設定選單 (長按 YouTube Logo 1.2秒)
+    // ==========================================
+    const secretMenuTrigger = document.getElementById("secretMenuTrigger");
+    let pressTimer = null;
+
+    const startPress = () => {
+      pressTimer = setTimeout(() => {
+        settingsModal.style.display = "flex";
+      }, 1200);
+    };
+    const cancelPress = () => {
+      if (pressTimer) clearTimeout(pressTimer);
+    };
+
+    secretMenuTrigger.addEventListener("touchstart", startPress);
+    secretMenuTrigger.addEventListener("touchend", cancelPress);
+    secretMenuTrigger.addEventListener("mousedown", startPress);
+    secretMenuTrigger.addEventListener("mouseup", cancelPress);
+    secretMenuTrigger.addEventListener("mouseleave", cancelPress);
+
+    // 雙擊右下角也能重置或打開設定（備用）
+    optPractice.addEventListener("change", updateGridDisplay);
+    optSuitLayout.addEventListener("change", updateGridDisplay);
+    optLoopIntro.addEventListener("change", () => {
+      introVideo.loop = optLoopIntro.checked;
+    });
+
+    document.getElementById("btnCloseSettings").addEventListener("click", () => {
+      settingsModal.style.display = "none";
+    });
+
+    document.getElementById("btnResetTrick").addEventListener("click", () => {
+      // 重置整個魔術狀態
+      state = "IDLE";
+      selectedSuit = "";
+      selectedRank = "";
+      revealVideo.pause();
+      revealVideo.style.opacity = "0";
+      revealVideo.removeAttribute("src");
+      introVideo.currentTime = 0;
+      introVideo.pause();
+      progressFill.style.width = "0%";
+      tinyIndicator.style.background = "transparent";
+      magicTouchLayer.style.display = "none";
+      startOverlay.style.display = "flex";
+      settingsModal.style.display = "none";
+    });
+  </script>
+</body>
+</html>
