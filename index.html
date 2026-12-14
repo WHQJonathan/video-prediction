@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <!-- iOS 加入主畫面後可完全全螢幕，無 Safari 網址列 -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#000000" />
@@ -27,6 +26,7 @@
 
     html, body {
       width: 100%;
+      height: 100%;
       height: 100dvh;
       overflow: hidden;
       background-color: var(--yt-bg);
@@ -38,11 +38,11 @@
       display: flex;
       flex-direction: column;
       width: 100%;
+      height: 100%;
       height: 100dvh;
       background: #000;
     }
 
-    /* 主影片舞台 */
     .shorts-stage {
       position: relative;
       flex: 1;
@@ -71,7 +71,6 @@
       pointer-events: none;
     }
 
-    /* 上下保護漸層 */
     .gradient-top {
       position: absolute;
       top: 0;
@@ -94,7 +93,7 @@
       pointer-events: none;
     }
 
-    /* 頂部列 (貼合安全區，z-index 最高以便隨時開啟設定或聲音) */
+    /* 頂部列 */
     .shorts-top-bar {
       position: absolute;
       top: env(safe-area-inset-top, 6px);
@@ -105,8 +104,9 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      z-index: 65;
+      z-index: 70;
       pointer-events: none;
+      transform: translateZ(0);
     }
 
     .top-left {
@@ -147,7 +147,6 @@
       filter: drop-shadow(0 1px 3px rgba(0,0,0,0.5));
     }
 
-    /* 靜音時的微小紅點提示，點喇叭即可開聲音 */
     .mute-badge {
       position: absolute;
       top: 2px;
@@ -279,7 +278,7 @@
       bottom: 0;
       left: 0;
       right: 0;
-      height: 2.5px;
+      height: 3px;
       background: rgba(255, 255, 255, 0.25);
       z-index: 6;
       pointer-events: none;
@@ -304,7 +303,7 @@
       background: var(--yt-red);
     }
 
-    /* 底部純黑導覽列 + 浮動深灰膠囊 */
+    /* 底部導覽列 */
     .shorts-bottom-nav {
       height: calc(58px + env(safe-area-inset-bottom, 0px));
       padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)) 14px;
@@ -333,13 +332,13 @@
       border: 1px solid rgba(255,255,255,0.6);
     }
 
-    /* 中央播放/暫停短暫動畫圓圈 */
+    /* 中央暫停/播放動畫 */
     #centerFeedback {
       position: absolute;
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%) scale(0.8);
-      z-index: 25;
+      z-index: 60;
       pointer-events: none;
       opacity: 0;
       transition: opacity 0.18s ease, transform 0.18s ease;
@@ -366,16 +365,20 @@
        ========================================= */
     #magicTouchLayer {
       position: fixed;
-      inset: 0;
-      width: 100vw;
-      height: 100dvh;
-      z-index: 50;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 55;
       display: block;
       touch-action: manipulation;
+      transform: translateZ(0); /* 強制在 iOS 影片圖層之上繪製 */
     }
 
     #magicTouchLayer.practice-mode {
-      background: rgba(0, 0, 0, 0.25);
+      background: rgba(0, 0, 0, 0.22);
     }
 
     .practice-banner {
@@ -384,15 +387,16 @@
       top: calc(env(safe-area-inset-top, 6px) + 52px);
       left: 50%;
       transform: translateX(-50%);
-      background: rgba(255, 204, 0, 0.94);
+      background: rgba(255, 204, 0, 0.95);
       color: #000;
-      padding: 4px 12px;
-      border-radius: 12px;
-      font-size: 12px;
+      padding: 5px 14px;
+      border-radius: 14px;
+      font-size: 13px;
       font-weight: 800;
-      z-index: 55;
+      z-index: 65;
       pointer-events: none;
       white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.5);
     }
 
     #magicTouchLayer.practice-mode .practice-banner {
@@ -400,6 +404,11 @@
     }
 
     .grid-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
       width: 100%;
       height: 100%;
       display: none;
@@ -425,12 +434,12 @@
     }
 
     .grid-cell {
-      border: 1.5px dashed rgba(255, 255, 255, 0.85);
+      border: 2px dashed rgba(255, 255, 255, 0.9);
       background: rgba(0, 0, 0, 0.2);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 28px;
+      font-size: 30px;
       font-weight: 800;
       color: #ffffff;
       text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
@@ -445,7 +454,7 @@
       height: 5px;
       border-radius: 50%;
       background: transparent;
-      z-index: 58;
+      z-index: 62;
       pointer-events: none;
     }
 
@@ -453,7 +462,7 @@
     #settingsModal {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.86);
+      background: rgba(0, 0, 0, 0.84);
       z-index: 100;
       display: none;
       align-items: center;
@@ -546,16 +555,13 @@
           </div>
         </div>
         <div class="top-right">
-          <!-- 喇叭圖示：點一下開/關聲音 -->
           <button class="icon-btn" id="btnMuteToggle" aria-label="聲音">
-            <svg id="speakerSvg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             <span class="mute-badge" id="muteBadge"></span>
           </button>
-          <!-- 搜尋圖示 -->
           <button class="icon-btn" aria-label="搜尋">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           </button>
-          <!-- 三點圖示：開啟設定 -->
           <button class="icon-btn" id="btnOpenSettings" aria-label="設定">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="white"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
           </button>
@@ -587,7 +593,7 @@
         <div class="sound-square" id="dispBadge">cw</div>
       </div>
 
-      <!-- 左下角頻道與標題 -->
+      <!-- 左下角資訊 -->
       <div class="shorts-bottom-info">
         <div class="channel-row">
           <div class="channel-avatar" id="dispAvatar">cw</div>
@@ -601,27 +607,23 @@
         </div>
       </div>
 
-      <!-- 進度條 -->
+      <!-- 紅色進度條 -->
       <div class="shorts-progress">
         <div class="shorts-progress-fill" id="progressFill"></div>
       </div>
 
-      <!-- 中央 暫停/播放 短暫動畫 -->
+      <!-- 中央 暫停/播放 圖示 -->
       <div id="centerFeedback">
         <div class="center-circle-icon" id="feedbackIconBox"></div>
       </div>
     </div>
 
-    <!-- 底部黑色導覽列 (完全仿照截圖) -->
+    <!-- 底部導覽列 -->
     <nav class="shorts-bottom-nav">
       <div class="nav-pill-bg">
-        <!-- Home (實心白屋) -->
         <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-        <!-- Shorts (外框) -->
         <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><path d="M17.77 10.32l-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L5.5 14.9a3.74 3.74 0 0 0 3.5 6.62l8.5-4.5a3.74 3.74 0 0 0 .27-6.7z"/><polygon points="10 15 15 12 10 9 10 15" fill="white"/></svg>
-        <!-- + -->
         <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-        <!-- Avatar -->
         <div class="nav-avatar"></div>
       </div>
     </nav>
@@ -739,13 +741,16 @@
     const SVG_PLAY = `<svg width="32" height="32" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
     const SVG_PAUSE = `<svg width="30" height="30" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 
-    let state = "WAIT_SUIT"; // 打開即直接播放開場影片，準備接收第1下花色
+    let state = "WAIT_SUIT"; // WAIT_SUIT | WAIT_RANK | REVEALING
     let selectedSuit = "";
     let selectedRank = "";
     let lastTapTime = 0;
     let feedbackTimer = null;
 
-    // 載入儲存的自訂文字
+    // 連續進度條狀態變數
+    let currentBarPct = 0;
+    let revealStartPct = 0;
+
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
     if (localStorage.getItem("yt_caption")) optCaption.value = localStorage.getItem("yt_caption");
     applyFakeMetadata();
@@ -760,7 +765,26 @@
       document.getElementById("dispBadge").textContent = shortMark;
     }
 
-    // 開啟網頁立即嘗試自動播放 DEJAVOU.mp4
+    // 60fps 平滑進度條迴圈（暫停時自動凍結，繼續播放時從原地接續）
+    function updateProgressLoop() {
+      if (state !== "REVEALING") {
+        if (introVideo.duration && !introVideo.paused && !introVideo.ended) {
+          // 開場影片對應前 60%，保留空間給結果影片接續跑完
+          currentBarPct = Math.min(60, (introVideo.currentTime / introVideo.duration) * 60);
+          progressFill.style.width = currentBarPct + "%";
+        }
+      } else {
+        if (revealVideo.duration && !revealVideo.paused && !revealVideo.ended) {
+          // 結果影片從第 2 下點擊當下的進度 (revealStartPct) 無縫接續到 100%
+          const ratio = Math.min(1, revealVideo.currentTime / revealVideo.duration);
+          currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
+          progressFill.style.width = currentBarPct + "%";
+        }
+      }
+      requestAnimationFrame(updateProgressLoop);
+    }
+    requestAnimationFrame(updateProgressLoop);
+
     async function startIntroAutoplay() {
       introVideo.src = INTRO_VIDEO_URL;
       introVideo.loop = optLoopIntro.checked;
@@ -769,7 +793,6 @@
         await introVideo.play();
         muteBadge.style.display = "none";
       } catch (err) {
-        // 若瀏覽器阻擋有聲自動播放，立即改以靜音播放確保畫面生動呈現，並在右上角喇叭顯示紅點
         introVideo.muted = true;
         revealVideo.muted = true;
         muteBadge.style.display = "block";
@@ -779,7 +802,6 @@
     }
     startIntroAutoplay();
 
-    // 中央播放/暫停圖示短暫閃現
     function flashCenterIcon(type) {
       feedbackIconBox.innerHTML = type === "pause" ? SVG_PAUSE : SVG_PLAY;
       centerFeedback.classList.add("show");
@@ -789,7 +811,6 @@
       }, 650);
     }
 
-    // 更新格線與觸控層狀態
     function updateGridDisplay() {
       gridSuit2x2.classList.remove("active-grid");
       gridSuit4Cols.classList.remove("active-grid");
@@ -821,18 +842,24 @@
       }
     }
 
-    // 進度條同步
-    function bindProgress(videoEl) {
-      videoEl.addEventListener("timeupdate", () => {
-        if (!videoEl.duration) return;
-        if ((videoEl === introVideo && state !== "REVEALING") ||
-            (videoEl === revealVideo && state === "REVEALING")) {
-          progressFill.style.width = ((videoEl.currentTime / videoEl.duration) * 100) + "%";
-        }
-      });
+    function resetTrickState() {
+      state = "WAIT_SUIT";
+      selectedSuit = "";
+      selectedRank = "";
+      revealVideo.pause();
+      revealVideo.style.opacity = "0";
+      revealVideo.style.pointerEvents = "none";
+      revealVideo.removeAttribute("src");
+
+      currentBarPct = 0;
+      revealStartPct = 0;
+      progressFill.style.width = "0%";
+      tinyIndicator.style.background = "transparent";
+
+      introVideo.currentTime = 0;
+      introVideo.play().catch(() => {});
+      updateGridDisplay();
     }
-    bindProgress(introVideo);
-    bindProgress(revealVideo);
 
     // 魔術點擊偵測
     magicTouchLayer.addEventListener("click", (e) => {
@@ -857,7 +884,7 @@
           selectedSuit = SUITS[col];
         }
 
-        // 按一下：暫停鍵出現一下子
+        // 第1下：暫停影片（進度條同時凍結）並閃現暫停鍵
         if (optPauseOnFirst.checked) {
           introVideo.pause();
         }
@@ -873,7 +900,10 @@
         const row = Math.min(3, Math.floor((y / h) * 4));
         selectedRank = RANKS[row * 3 + col];
 
-        // 再按一下：播放鍵出現一下子，並播放對應牌影片
+        // 鎖定目前暫停的進度百分比，作為結果影片的起跑點
+        revealStartPct = currentBarPct;
+
+        // 第2下：閃現播放鍵，並接續播放結果影片
         flashCenterIcon("play");
 
         state = "REVEALING";
@@ -901,7 +931,7 @@
       revealVideo.addEventListener("canplay", switchAndPlay, { once: true });
     }
 
-    // 結果影片播放期間，點擊畫面可正常暫停/播放
+    // 結果影片播放期間，點擊畫面可正常暫停/播放（進度條同步暫停與接續）
     revealVideo.addEventListener("click", () => {
       if (state !== "REVEALING") return;
       if (revealVideo.paused) {
@@ -913,7 +943,6 @@
       }
     });
 
-    // 右上角喇叭開關聲音
     document.getElementById("btnMuteToggle").addEventListener("click", (e) => {
       e.stopPropagation();
       const nextMute = !introVideo.muted;
@@ -922,7 +951,6 @@
       muteBadge.style.display = nextMute ? "block" : "none";
     });
 
-    // 開啟設定面板
     document.getElementById("btnOpenSettings").addEventListener("click", (e) => {
       e.stopPropagation();
       settingsModal.style.display = "flex";
@@ -937,7 +965,15 @@
     secretLongPress.addEventListener("mousedown", startPress);
     secretLongPress.addEventListener("mouseup", cancelPress);
 
-    optPractice.addEventListener("change", updateGridDisplay);
+    // 開啟練習模式時，若已經處於開牌狀態，自動重置為待機讓格子立刻顯示
+    optPractice.addEventListener("change", () => {
+      if (optPractice.checked && state === "REVEALING") {
+        resetTrickState();
+      } else {
+        updateGridDisplay();
+      }
+    });
+
     optSuitLayout.addEventListener("change", updateGridDisplay);
     optLoopIntro.addEventListener("change", () => { introVideo.loop = optLoopIntro.checked; });
     optVideoFit.addEventListener("change", () => {
@@ -957,24 +993,16 @@
 
     document.getElementById("btnCloseSettings").addEventListener("click", () => {
       settingsModal.style.display = "none";
-      updateGridDisplay();
+      if (optPractice.checked && state === "REVEALING") {
+        resetTrickState();
+      } else {
+        updateGridDisplay();
+      }
     });
 
     document.getElementById("btnResetTrick").addEventListener("click", () => {
-      state = "WAIT_SUIT";
-      selectedSuit = "";
-      selectedRank = "";
-      revealVideo.pause();
-      revealVideo.style.opacity = "0";
-      revealVideo.style.pointerEvents = "none";
-      revealVideo.removeAttribute("src");
-
-      introVideo.currentTime = 0;
-      introVideo.play().catch(() => {});
-      progressFill.style.width = "0%";
-      tinyIndicator.style.background = "transparent";
       settingsModal.style.display = "none";
-      updateGridDisplay();
+      resetTrickState();
     });
   </script>
 </body>
