@@ -26,8 +26,8 @@
 
     html, body {
       width: 100%;
-      height: 100vh;
-      height: 100lvh;
+      height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background-color: var(--yt-bg);
       color: var(--yt-text);
@@ -399,7 +399,8 @@
       transition: opacity 0.18s ease, transform 0.18s ease;
     }
 
-    #centerFeedback.show {
+    #centerFeedback.show,
+    #centerFeedback.persist {
       opacity: 1;
       transform: translate(-50%, -50%) scale(1);
     }
@@ -526,7 +527,8 @@
       pointer-events: none;
     }
 
-    #settingsModal {
+    #settingsModal,
+    #iabModal {
       position: fixed;
       inset: 0;
       background: rgba(0, 0, 0, 0.85);
@@ -535,6 +537,10 @@
       align-items: center;
       justify-content: center;
       padding: 18px;
+    }
+
+    #iabModal {
+      z-index: 110;
     }
 
     .settings-box {
@@ -749,6 +755,19 @@
 
   <div id="tinyIndicator"></div>
 
+  <div id="iabModal">
+    <div class="settings-box" style="text-align:center;">
+      <h3>📱 建議用外部瀏覽器開啟</h3>
+      <p style="font-size:13.5px; color:#ccc; line-height:1.55; margin-bottom:16px;">
+        偵測到目前在 App 內建瀏覽器中開啟。為避免網址列穿幫或系統限制，表演前建議改用 Safari / Chrome 開啟或「加入主畫面」。
+      </p>
+      <div class="btn-row" style="margin-top:0;">
+        <button class="btn" id="btnIabCopy" style="background:#333; color:#fff;">複製網址</button>
+        <button class="btn btn-primary" id="btnIabContinue">繼續在此觀看</button>
+      </div>
+    </div>
+  </div>
+
   <div id="settingsModal">
     <div class="settings-box">
       <h3>🎩 魔術師控制台</h3>
@@ -763,6 +782,10 @@
       <div class="api-status-row">
         <span id="apiStatusText" style="color:#aaa;">尚未讀取</span>
         <button class="btn-mini" id="btnTestApi" type="button">測試讀取</button>
+      </div>
+      <div class="setting-item">
+        <span>App 內建瀏覽器提示跳轉</span>
+        <input type="checkbox" id="optIabPrompt" />
       </div>
       <div class="setting-item">
         <span>顯示格子 (練習模式)</span>
@@ -866,6 +889,10 @@
     const centerFeedback = document.getElementById("centerFeedback");
     const feedbackIconBox = document.getElementById("feedbackIconBox");
 
+    const iabModal = document.getElementById("iabModal");
+    const btnIabCopy = document.getElementById("btnIabCopy");
+    const btnIabContinue = document.getElementById("btnIabContinue");
+
     const gridSuit2x2 = document.getElementById("gridSuit2x2");
     const gridSuit4Cols = document.getElementById("gridSuit4Cols");
     const gridRank12 = document.getElementById("gridRank12");
@@ -876,6 +903,7 @@
     const optApiUrl = document.getElementById("optApiUrl");
     const apiStatusText = document.getElementById("apiStatusText");
     const btnTestApi = document.getElementById("btnTestApi");
+    const optIabPrompt = document.getElementById("optIabPrompt");
     const optPractice = document.getElementById("optPractice");
     const optNavMode = document.getElementById("optNavMode");
     const optTransitionType = document.getElementById("optTransitionType");
@@ -900,6 +928,9 @@
     let trickGen = 0;
     let revealStarted = false;
     let currentPreparedUrl = "";
+    let usingSingleVideoFallback = false;
+    let introNeedsTap = false;
+    let revealWatchdogTimer = null;
 
     let apiPollTimer = null;
     let apiParsedCard = null;
@@ -920,6 +951,9 @@
     if (localStorage.getItem("yt_api_mode") !== null) {
       optApiMode.checked = localStorage.getItem("yt_api_mode") === "true";
     }
+    if (localStorage.getItem("yt_iab_prompt") !== null) {
+      optIabPrompt.checked = localStorage.getItem("yt_iab_prompt") === "true";
+    }
     if (localStorage.getItem("yt_api_url")) optApiUrl.value = localStorage.getItem("yt_api_url");
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
     if (localStorage.getItem("yt_caption")) optCaption.value = localStorage.getItem("yt_caption");
@@ -929,6 +963,23 @@
     if (localStorage.getItem("yt_nav_mode")) optNavMode.value = localStorage.getItem("yt_nav_mode");
     applyFakeMetadata();
     applyNavMode();
+
+    function isInAppBrowser() {
+      const ua = navigator.userAgent || navigator.vendor || "";
+      return /FBAN|FBAV|FB_IAB|FBIOS|Messenger|Instagram|Line\/|MicroMessenger|BytedanceWebview/i.test(ua);
+    }
+
+    function showPersistentPlayPrompt() {
+      introNeedsTap = true;
+      feedbackIconBox.innerHTML = SVG_PLAY;
+      centerFeedback.classList.remove("show");
+      centerFeedback.classList.add("persist");
+    }
+
+    function hidePersistentPlayPrompt() {
+      introNeedsTap = false;
+      centerFeedback.classList.remove("persist");
+    }
 
     function resolveRankToken(token) {
       const t = String(token || "").trim().toLowerCase();
@@ -1104,7 +1155,15 @@
       updateGridDisplay();
     }
 
+    function clearRevealTimers() {
+      if (revealWatchdogTimer) {
+        clearTimeout(revealWatchdogTimer);
+        revealWatchdogTimer = null;
+      }
+    }
+
     function clearVideoEffects() {
+      clearRevealTimers();
       if (transitionCleanupTimer) {
         clearTimeout(transitionCleanupTimer);
         transitionCleanupTimer = null;
@@ -1217,7 +1276,13 @@
 
     function updateProgressLoop() {
       if (!isDraggingBar) {
-        if (state !== "REVEALING" || activeSegment === "intro") {
+        if (usingSingleVideoFallback && state === "REVEALING") {
+          if (Number.isFinite(introVideo.duration) && introVideo.duration > 0 && !introVideo.paused && !introVideo.ended) {
+            const ratio = Math.min(1, introVideo.currentTime / introVideo.duration);
+            currentBarPct = revealStartPct + ratio * (100 - revealStartPct);
+            progressFill.style.width = currentBarPct + "%";
+          }
+        } else if (state !== "REVEALING" || activeSegment === "intro") {
           if (Number.isFinite(introVideo.duration) && introVideo.duration > 0 && !introVideo.paused && !introVideo.ended) {
             if (state !== "REVEALING" || !revealStarted) {
               const mapped = Math.min(INTRO_PROGRESS_MAX, (introVideo.currentTime / introVideo.duration) * INTRO_PROGRESS_MAX);
@@ -1255,7 +1320,14 @@
       currentBarPct = pct;
       progressFill.style.width = pct + "%";
 
-      if (state !== "REVEALING" || !revealStarted) {
+      if (usingSingleVideoFallback && state === "REVEALING") {
+        showSegmentInstant("intro", false);
+        if (Number.isFinite(introVideo.duration) && introVideo.duration > 0) {
+          const span = Math.max(0.01, 100 - revealStartPct);
+          const ratio = Math.max(0, Math.min(1, (pct - revealStartPct) / span));
+          introVideo.currentTime = ratio * introVideo.duration;
+        }
+      } else if (state !== "REVEALING" || !revealStarted) {
         if (Number.isFinite(introVideo.duration) && introVideo.duration > 0) {
           if (pct <= INTRO_PROGRESS_MAX) {
             introScrubbedPastMax = false;
@@ -1289,7 +1361,7 @@
       isDraggingBar = true;
       progressContainer.classList.add("dragging");
 
-      const currentVid = (state === "REVEALING" && activeSegment === "reveal") ? revealVideo : introVideo;
+      const currentVid = (!usingSingleVideoFallback && state === "REVEALING" && activeSegment === "reveal") ? revealVideo : introVideo;
       wasPlayingBeforeDrag = !currentVid.paused && !currentVid.ended;
       currentVid.pause();
 
@@ -1313,7 +1385,7 @@
         try { progressContainer.releasePointerCapture(e.pointerId); } catch (_) {}
       }
       if (wasPlayingBeforeDrag) {
-        const targetVid = (state === "REVEALING" && activeSegment === "reveal") ? revealVideo : introVideo;
+        const targetVid = (!usingSingleVideoFallback && state === "REVEALING" && activeSegment === "reveal") ? revealVideo : introVideo;
         targetVid.play().catch(() => {});
       }
     };
@@ -1326,6 +1398,15 @@
       introVideo.src = INTRO_VIDEO_URL;
       introVideo.loop = false;
       introVideo.muted = false;
+      hidePersistentPlayPrompt();
+
+      if (optIabPrompt.checked && isInAppBrowser()) {
+        iabModal.style.display = "flex";
+        updateGridDisplay();
+        startApiPolling();
+        return;
+      }
+
       try {
         await introVideo.play();
         muteBadge.style.display = "none";
@@ -1333,7 +1414,12 @@
         introVideo.muted = true;
         revealVideo.muted = true;
         muteBadge.style.display = "block";
-        introVideo.play().catch(() => {});
+        try {
+          await introVideo.play();
+        } catch (err2) {
+          // 在 Messenger / LINE 內建瀏覽器中連靜音自動播放也被擋時，顯示自然的播放鈕
+          showPersistentPlayPrompt();
+        }
       }
       updateGridDisplay();
       startApiPolling();
@@ -1341,6 +1427,8 @@
     startIntroAutoplay();
 
     introVideo.addEventListener("ended", () => {
+      if (usingSingleVideoFallback) return;
+
       if (state === "PLAYING_INTRO") {
         state = "REVEALING";
         tinyIndicator.style.background = "transparent";
@@ -1367,6 +1455,7 @@
     });
 
     function flashCenterIcon(type) {
+      hidePersistentPlayPrompt();
       feedbackIconBox.innerHTML = type === "pause" ? SVG_PAUSE : SVG_PLAY;
       centerFeedback.classList.add("show");
       if (feedbackTimer) clearTimeout(feedbackTimer);
@@ -1434,11 +1523,13 @@
       state = "PLAYING_INTRO";
       activeSegment = "intro";
       revealStarted = false;
+      usingSingleVideoFallback = false;
       currentPreparedUrl = "";
       apiParsedCard = null;
       apiLastRaw = "";
       selectedSuit = "";
       selectedRank = "";
+      hidePersistentPlayPrompt();
 
       revealVideo.pause();
       revealVideo.style.opacity = "0";
@@ -1448,6 +1539,12 @@
 
       introVideo.style.opacity = "1";
       introVideo.style.pointerEvents = "auto";
+      if (introVideo.getAttribute("src") !== INTRO_VIDEO_URL) {
+        introVideo.src = INTRO_VIDEO_URL;
+        introVideo.load();
+      } else {
+        introVideo.currentTime = 0;
+      }
 
       currentBarPct = 0;
       revealStartPct = 0;
@@ -1456,8 +1553,9 @@
       progressFill.style.width = "0%";
       tinyIndicator.style.background = "transparent";
 
-      introVideo.currentTime = 0;
-      introVideo.play().catch(() => {});
+      introVideo.play().catch(() => {
+        showPersistentPlayPrompt();
+      });
       updateGridDisplay();
       startApiPolling();
     }
@@ -1468,6 +1566,22 @@
       const now = Date.now();
       if (now - lastTapTime < 200) return;
       lastTapTime = now;
+
+      // 若在 WebView 裡開頭自動播放被擋，第一次點擊先啟動播放，不進入暗鍵狀態
+      if (introNeedsTap && state === "PLAYING_INTRO") {
+        hidePersistentPlayPrompt();
+        introVideo.muted = false;
+        revealVideo.muted = false;
+        muteBadge.style.display = "none";
+        introVideo.play().catch(() => {
+          introVideo.muted = true;
+          revealVideo.muted = true;
+          muteBadge.style.display = "block";
+          introVideo.play().catch(() => {});
+        });
+        unlockRevealInsideGesture();
+        return;
+      }
 
       if (optApiMode.checked) {
         unlockRevealInsideGesture();
@@ -1546,15 +1660,51 @@
       revealVideo.load();
     }
 
+    function switchRevealToSingleVideo(gen) {
+      if (gen !== trickGen || state !== "REVEALING") return;
+      usingSingleVideoFallback = true;
+      clearVideoEffects();
+
+      revealVideo.pause();
+      revealVideo.style.opacity = "0";
+      revealVideo.style.pointerEvents = "none";
+
+      introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
+        ? introVideo.duration
+        : (introVideo.currentTime || 0);
+      revealStartPct = currentBarPct;
+      activeSegment = "intro";
+
+      introVideo.style.opacity = "1";
+      introVideo.style.pointerEvents = "auto";
+      introVideo.src = currentPreparedUrl;
+      introVideo.load();
+      introVideo.play().catch(() => {
+        if (gen === trickGen && !introVideo.muted) {
+          introVideo.muted = true;
+          muteBadge.style.display = "block";
+          introVideo.play().catch(() => {});
+        }
+      });
+    }
+
     function startRevealAfterIntro() {
       if (revealStarted || state !== "REVEALING") return;
       revealStarted = true;
       const gen = trickGen;
 
       let transitioned = false;
+
+      const cleanupListeners = () => {
+        clearRevealTimers();
+        revealVideo.removeEventListener("playing", finishTransition);
+        revealVideo.removeEventListener("error", onRevealError);
+      };
+
       const finishTransition = () => {
-        if (transitioned || gen !== trickGen || state !== "REVEALING") return;
+        if (transitioned || gen !== trickGen || state !== "REVEALING" || usingSingleVideoFallback) return;
         transitioned = true;
+        cleanupListeners();
         introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
           ? introVideo.duration
           : (introVideo.currentTime || 0);
@@ -1565,10 +1715,12 @@
 
       const onRevealError = () => {
         if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+        cleanupListeners();
         const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
         if (currentPreparedUrl !== jokerUrl) {
           apiStatusText.textContent = "影片載入失敗，已退回 Joker";
           apiStatusText.style.color = "#ff4e45";
+          revealStarted = false;
           preloadRevealVideo(jokerUrl);
           startRevealAfterIntro();
         }
@@ -1579,37 +1731,39 @@
       }
       revealVideo.muted = introVideo.muted;
       try { revealVideo.volume = 0; } catch (_) {}
+      // 讓 WebView 將圖層視為可見以確保解碼啟動，視覺上仍維持完全透明直到轉場
+      revealVideo.style.opacity = "0.001";
 
       revealVideo.addEventListener("playing", finishTransition, { once: true });
       revealVideo.addEventListener("error", onRevealError, { once: true });
 
+      // 3 秒逾時保護：若 WebView 延遲或雙影片解碼器卡住，自動切換單影片或強制完成轉場
+      revealWatchdogTimer = setTimeout(() => {
+        if (transitioned || gen !== trickGen || state !== "REVEALING") return;
+        if (revealVideo.readyState >= 2 && !revealVideo.paused) {
+          finishTransition();
+        } else {
+          cleanupListeners();
+          switchRevealToSingleVideo(gen);
+        }
+      }, 3000);
+
       const playPromise = revealVideo.play();
       if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch((err) => {
+        playPromise.catch(() => {
           if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
-          // 若未曾點擊螢幕導致有聲自動播放被瀏覽器阻擋，自動改靜音續播避免畫面卡住
           if (!revealVideo.muted) {
             revealVideo.muted = true;
             introVideo.muted = true;
             muteBadge.style.display = "block";
             revealVideo.play().catch(() => {
-              revealVideo.removeEventListener("playing", finishTransition);
-              revealVideo.removeEventListener("error", onRevealError);
-              introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
-                ? introVideo.duration
-                : (introVideo.currentTime || 0);
-              revealStartPct = currentBarPct;
-              showSegmentInstant("reveal", false);
+              if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+              cleanupListeners();
+              switchRevealToSingleVideo(gen);
             });
           } else {
-            console.warn("結果播放失敗:", err);
-            revealVideo.removeEventListener("playing", finishTransition);
-            revealVideo.removeEventListener("error", onRevealError);
-            introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
-              ? introVideo.duration
-              : (introVideo.currentTime || 0);
-            revealStartPct = currentBarPct;
-            showSegmentInstant("reveal", false);
+            cleanupListeners();
+            switchRevealToSingleVideo(gen);
           }
         });
       }
@@ -1617,11 +1771,11 @@
 
     function toggleRevealingPlayPause() {
       if (state !== "REVEALING") return;
-      const vid = activeSegment === "intro" ? introVideo : revealVideo;
-      if (activeSegment === "intro" && vid.ended) return;
+      const vid = (usingSingleVideoFallback || activeSegment === "intro") ? introVideo : revealVideo;
+      if (!usingSingleVideoFallback && activeSegment === "intro" && vid.ended) return;
 
       if (vid.paused || vid.ended) {
-        if (vid.ended && activeSegment === "reveal") {
+        if (vid.ended && (activeSegment === "reveal" || usingSingleVideoFallback)) {
           vid.currentTime = 0;
         }
         vid.play().catch(() => {});
@@ -1640,6 +1794,34 @@
       introVideo.muted = nextMute;
       revealVideo.muted = nextMute;
       muteBadge.style.display = nextMute ? "block" : "none";
+      unlockRevealInsideGesture();
+    });
+
+    btnIabCopy.addEventListener("click", () => {
+      const url = window.location.href;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          btnIabCopy.textContent = "已複製網址";
+        }).catch(() => {});
+      } else {
+        btnIabCopy.textContent = "請點右上角複製";
+      }
+    });
+
+    btnIabContinue.addEventListener("click", () => {
+      iabModal.style.display = "none";
+      hidePersistentPlayPrompt();
+      introVideo.muted = false;
+      revealVideo.muted = false;
+      muteBadge.style.display = "none";
+      introVideo.play().catch(() => {
+        introVideo.muted = true;
+        revealVideo.muted = true;
+        muteBadge.style.display = "block";
+        introVideo.play().catch(() => {
+          showPersistentPlayPrompt();
+        });
+      });
       unlockRevealInsideGesture();
     });
 
@@ -1671,6 +1853,10 @@
         if (state === "PLAYING_INTRO") tinyIndicator.style.background = "transparent";
         updateGridDisplay();
       }
+    });
+
+    optIabPrompt.addEventListener("change", () => {
+      localStorage.setItem("yt_iab_prompt", String(optIabPrompt.checked));
     });
 
     optApiUrl.addEventListener("input", () => {
