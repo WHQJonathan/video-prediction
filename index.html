@@ -898,7 +898,6 @@
     let transitionCleanupTimer = null;
 
     let trickGen = 0;
-    let revealReady = false;
     let revealStarted = false;
     let currentPreparedUrl = "";
 
@@ -958,7 +957,6 @@
         return { isJoker: true, rank: "JOKER", suit: "" };
       }
 
-      // 簡寫格式：例如 "3h", "10s", "as", "3 of h", "ace of s"
       const shortMatch = s.match(/^(10|[1-9ajqkt]|ace|one|two|three|four|five|six|seven|eight|nine|ten|jack|queen|king)\s*(?:of\s*)?([chsd])$/i);
       if (shortMatch) {
         const rank = resolveRankToken(shortMatch[1]);
@@ -966,7 +964,6 @@
         if (rank && suit) return { isJoker: false, rank, suit };
       }
 
-      // 反向簡寫：例如 "h3", "s 10"
       const revMatch = s.match(/^([chsd])\s*(10|[1-9ajqkt])$/i);
       if (revMatch) {
         const suit = revMatch[1].toUpperCase();
@@ -974,7 +971,6 @@
         if (rank && suit) return { isJoker: false, rank, suit };
       }
 
-      // 完整英文、符號或中文花色：例如 "3 of heart", "Ace of Spades", "♥ 3", "紅心K"
       let suit = "";
       if (/hearts?|♥|紅心|紅桃|愛心/i.test(s)) suit = "H";
       else if (/spades?|♠|黑桃/i.test(s)) suit = "S";
@@ -1041,7 +1037,7 @@
             const targetUrl = getTargetUrlForParsedCard(parsed);
             if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.45)";
             if (targetUrl !== currentPreparedUrl) {
-              prepareRevealVideo(targetUrl);
+              preloadRevealVideo(targetUrl);
             }
             updateGridDisplay();
           }
@@ -1076,12 +1072,15 @@
     }
 
     function unlockRevealInsideGesture() {
+      if (revealStarted || state === "REVEALING") return;
+      if (!revealVideo.getAttribute("src")) return;
       try {
-        if (!revealVideo.getAttribute("src")) return;
         const p = revealVideo.play();
         if (p && typeof p.catch === "function") p.catch(() => {});
         revealVideo.pause();
-        revealVideo.currentTime = 0;
+        if (revealVideo.readyState >= 1) {
+          revealVideo.currentTime = 0;
+        }
       } catch (_) {}
     }
 
@@ -1348,22 +1347,17 @@
         stopApiPolling();
         updateGridDisplay();
 
-        if (optApiMode.checked && apiParsedCard) {
-          const targetUrl = getTargetUrlForParsedCard(apiParsedCard);
-          if (currentPreparedUrl !== targetUrl) {
-            prepareRevealVideo(targetUrl);
-          } else if ((revealReady || revealVideo.readyState >= 3) && !revealStarted) {
-            startRevealAfterIntro();
-          }
-        } else {
-          const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
-          prepareRevealVideo(BASE_URL + jokerFile);
+        const targetUrl = (optApiMode.checked && apiParsedCard)
+          ? getTargetUrlForParsedCard(apiParsedCard)
+          : BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
+
+        if (currentPreparedUrl !== targetUrl) {
+          preloadRevealVideo(targetUrl);
         }
+        startRevealAfterIntro();
       } else if (state === "REVEALING" && activeSegment === "intro" && !isTransitioning) {
         if (!revealStarted) {
-          if (revealReady || revealVideo.readyState >= 3) {
-            startRevealAfterIntro();
-          }
+          startRevealAfterIntro();
         } else {
           revealVideo.currentTime = 0;
           activeSegment = "reveal";
@@ -1439,7 +1433,6 @@
       clearVideoEffects();
       state = "PLAYING_INTRO";
       activeSegment = "intro";
-      revealReady = false;
       revealStarted = false;
       currentPreparedUrl = "";
       apiParsedCard = null;
@@ -1476,7 +1469,6 @@
       if (now - lastTapTime < 200) return;
       lastTapTime = now;
 
-      // 若為 API 模式，點擊螢幕僅作為正常的暫停 / 播放切換（並順便解鎖 revealVideo）
       if (optApiMode.checked) {
         unlockRevealInsideGesture();
         if (introVideo.paused) {
@@ -1539,36 +1531,19 @@
         if (introVideo.paused && !introVideo.ended) {
           introVideo.play().catch(() => {});
         }
-        prepareRevealVideo(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`);
+        preloadRevealVideo(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`);
+        unlockRevealInsideGesture();
       }
     });
 
-    function prepareRevealVideo(targetUrl) {
-      const gen = trickGen;
+    function preloadRevealVideo(targetUrl) {
       currentPreparedUrl = targetUrl;
-      revealReady = false;
       revealStarted = false;
 
       revealVideo.muted = introVideo.muted;
       try { revealVideo.volume = 0; } catch (_) {}
       revealVideo.src = targetUrl;
       revealVideo.load();
-
-      unlockRevealInsideGesture();
-
-      const onCanPlay = () => {
-        if (gen !== trickGen || currentPreparedUrl !== targetUrl) return;
-        revealReady = true;
-        if (state === "REVEALING" && activeSegment === "intro" && introVideo.ended && !revealStarted) {
-          startRevealAfterIntro();
-        }
-      };
-
-      if (revealVideo.readyState >= 3) {
-        onCanPlay();
-      } else {
-        revealVideo.addEventListener("canplay", onCanPlay, { once: true });
-      }
     }
 
     function startRevealAfterIntro() {
@@ -1576,8 +1551,10 @@
       revealStarted = true;
       const gen = trickGen;
 
-      const onPlayingFirstFrame = () => {
-        if (gen !== trickGen || state !== "REVEALING") return;
+      let transitioned = false;
+      const finishTransition = () => {
+        if (transitioned || gen !== trickGen || state !== "REVEALING") return;
+        transitioned = true;
         introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
           ? introVideo.duration
           : (introVideo.currentTime || 0);
@@ -1586,21 +1563,56 @@
         runSmoothRevealTransition();
       };
 
-      revealVideo.currentTime = 0;
+      const onRevealError = () => {
+        if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+        const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
+        if (currentPreparedUrl !== jokerUrl) {
+          apiStatusText.textContent = "影片載入失敗，已退回 Joker";
+          apiStatusText.style.color = "#ff4e45";
+          preloadRevealVideo(jokerUrl);
+          startRevealAfterIntro();
+        }
+      };
+
+      if (revealVideo.readyState >= 1) {
+        try { revealVideo.currentTime = 0; } catch (_) {}
+      }
       revealVideo.muted = introVideo.muted;
       try { revealVideo.volume = 0; } catch (_) {}
-      revealVideo.addEventListener("playing", onPlayingFirstFrame, { once: true });
-      revealVideo.play().catch((err) => {
-        console.warn("結果播放失敗:", err);
-        revealVideo.removeEventListener("playing", onPlayingFirstFrame);
-        if (gen === trickGen && state === "REVEALING") {
-          introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
-            ? introVideo.duration
-            : (introVideo.currentTime || 0);
-          revealStartPct = currentBarPct;
-          showSegmentInstant("reveal", false);
-        }
-      });
+
+      revealVideo.addEventListener("playing", finishTransition, { once: true });
+      revealVideo.addEventListener("error", onRevealError, { once: true });
+
+      const playPromise = revealVideo.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch((err) => {
+          if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+          // 若未曾點擊螢幕導致有聲自動播放被瀏覽器阻擋，自動改靜音續播避免畫面卡住
+          if (!revealVideo.muted) {
+            revealVideo.muted = true;
+            introVideo.muted = true;
+            muteBadge.style.display = "block";
+            revealVideo.play().catch(() => {
+              revealVideo.removeEventListener("playing", finishTransition);
+              revealVideo.removeEventListener("error", onRevealError);
+              introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
+                ? introVideo.duration
+                : (introVideo.currentTime || 0);
+              revealStartPct = currentBarPct;
+              showSegmentInstant("reveal", false);
+            });
+          } else {
+            console.warn("結果播放失敗:", err);
+            revealVideo.removeEventListener("playing", finishTransition);
+            revealVideo.removeEventListener("error", onRevealError);
+            introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
+              ? introVideo.duration
+              : (introVideo.currentTime || 0);
+            revealStartPct = currentBarPct;
+            showSegmentInstant("reveal", false);
+          }
+        });
+      }
     }
 
     function toggleRevealingPlayPause() {
@@ -1707,6 +1719,7 @@
 
     document.getElementById("btnCloseSettings").addEventListener("click", () => {
       settingsModal.style.display = "none";
+      unlockRevealInsideGesture();
       if (optPractice.checked && state === "REVEALING") {
         resetTrickState();
       } else {
