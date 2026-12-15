@@ -78,6 +78,18 @@
       z-index: 2;
       opacity: 0;
       pointer-events: none;
+      background: transparent;
+    }
+
+    #freezeCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      display: none;
+      pointer-events: none;
+      will-change: opacity;
     }
 
     #flashOverlay {
@@ -639,6 +651,7 @@
     <div class="shorts-stage" id="shortsStage">
       <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
       <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
+      <canvas id="freezeCanvas"></canvas>
       <div id="flashOverlay"></div>
 
       <div class="gradient-top"></div>
@@ -878,6 +891,7 @@
     const bottomNav = document.getElementById("bottomNav");
     const introVideo = document.getElementById("introVideo");
     const revealVideo = document.getElementById("revealVideo");
+    const freezeCanvas = document.getElementById("freezeCanvas");
     const flashOverlay = document.getElementById("flashOverlay");
     const progressContainer = document.getElementById("progressContainer");
     const progressFill = document.getElementById("progressFill");
@@ -931,6 +945,7 @@
     let usingSingleVideoFallback = false;
     let introNeedsTap = false;
     let revealWatchdogTimer = null;
+    let freezeFadeTimer = null;
 
     let apiPollTimer = null;
     let apiParsedCard = null;
@@ -970,6 +985,59 @@
     }
 
     const IN_APP_BROWSER = isInAppBrowser();
+
+    function hideFreezeCanvas() {
+      if (freezeFadeTimer) {
+        clearTimeout(freezeFadeTimer);
+        freezeFadeTimer = null;
+      }
+      freezeCanvas.style.display = "none";
+      freezeCanvas.style.transition = "none";
+      freezeCanvas.style.opacity = "1";
+    }
+
+    function captureIntroFreezeFrame() {
+      const w = shortsStage.clientWidth;
+      const h = shortsStage.clientHeight;
+      const vw = introVideo.videoWidth;
+      const vh = introVideo.videoHeight;
+      if (!w || !h || !vw || !vh) return false;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      freezeCanvas.width = Math.round(w * dpr);
+      freezeCanvas.height = Math.round(h * dpr);
+      const ctx = freezeCanvas.getContext("2d");
+      if (!ctx) return false;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, w, h);
+
+      const isContain = introVideo.classList.contains("fit-contain");
+      const scale = isContain ? Math.min(w / vw, h / vh) : Math.max(w / vw, h / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      const dx = (w - dw) / 2;
+      const dy = (h - dh) / 2;
+
+      try {
+        ctx.drawImage(introVideo, dx, dy, dw, dh);
+        freezeCanvas.style.transition = "none";
+        freezeCanvas.style.opacity = "1";
+        freezeCanvas.style.display = "block";
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function waitForVideoFrame(videoEl, cb) {
+      if (typeof videoEl.requestVideoFrameCallback === "function") {
+        videoEl.requestVideoFrameCallback(() => cb());
+      } else {
+        requestAnimationFrame(() => requestAnimationFrame(() => cb()));
+      }
+    }
 
     function showPersistentPlayPrompt() {
       introNeedsTap = true;
@@ -1184,6 +1252,7 @@
 
     function showSegmentInstant(seg, shouldPlay) {
       clearVideoEffects();
+      hideFreezeCanvas();
       activeSegment = seg;
       if (seg === "intro") {
         revealVideo.pause();
@@ -1206,6 +1275,7 @@
 
     function runSmoothRevealTransition() {
       clearVideoEffects();
+      hideFreezeCanvas();
       isTransitioning = true;
 
       const type = optTransitionType.value;
@@ -1442,7 +1512,6 @@
           : BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
 
         if (IN_APP_BROWSER) {
-          // 內建瀏覽器直接使用同一個已授權的影片元素切換，避免雙影片解碼衝突與卡死
           currentPreparedUrl = targetUrl;
           revealStarted = true;
           switchRevealToSingleVideo(trickGen);
@@ -1535,6 +1604,7 @@
     function resetTrickState() {
       trickGen++;
       clearVideoEffects();
+      hideFreezeCanvas();
       state = "PLAYING_INTRO";
       activeSegment = "intro";
       revealStarted = false;
@@ -1668,7 +1738,6 @@
       currentPreparedUrl = targetUrl;
       revealStarted = false;
 
-      // 在 App 內建瀏覽器中不提前啟動第二個影片解碼器，只記錄網址
       if (IN_APP_BROWSER) return;
 
       revealVideo.muted = introVideo.muted;
@@ -1681,6 +1750,9 @@
       if (gen !== trickGen || state !== "REVEALING") return;
       usingSingleVideoFallback = true;
       clearVideoEffects();
+
+      // 先截圖保留 DEJAVOU 最後一幀，避免載入新影片期間出現黑畫面
+      const hasFreeze = captureIntroFreezeFrame();
 
       revealVideo.pause();
       revealVideo.style.opacity = "0";
@@ -1695,6 +1767,36 @@
         : (introVideo.currentTime || 0);
       revealStartPct = currentBarPct;
       activeSegment = "intro";
+
+      let revealed = false;
+      const revealSingleFrame = () => {
+        if (revealed || gen !== trickGen || state !== "REVEALING") return;
+        revealed = true;
+        if (hasFreeze) {
+          const dur = parseInt(optTransitionSpeed.value, 10) || 500;
+          if (optTransitionType.value === "flash") {
+            const halfDur = Math.round(dur * 0.45);
+            flashOverlay.style.transition = `opacity ${halfDur}ms ease-out`;
+            flashOverlay.style.opacity = "0.75";
+            setTimeout(() => {
+              flashOverlay.style.transition = `opacity ${dur - halfDur}ms ease-in`;
+              flashOverlay.style.opacity = "0";
+            }, halfDur);
+          }
+          freezeCanvas.style.transition = `opacity ${dur}ms ease`;
+          void freezeCanvas.offsetWidth;
+          freezeCanvas.style.opacity = "0";
+          freezeFadeTimer = setTimeout(() => {
+            if (gen === trickGen) hideFreezeCanvas();
+          }, dur + 40);
+        }
+      };
+
+      const onSinglePlaying = () => {
+        if (gen !== trickGen || state !== "REVEALING") return;
+        waitForVideoFrame(introVideo, revealSingleFrame);
+      };
+      introVideo.addEventListener("playing", onSinglePlaying, { once: true });
 
       introVideo.style.opacity = "1";
       introVideo.style.pointerEvents = "auto";
@@ -1729,6 +1831,8 @@
           introVideo.src = jokerUrl;
           introVideo.load();
           tryPlaySingle();
+        } else {
+          revealSingleFrame();
         }
       };
       introVideo.addEventListener("error", onErrorFallback, { once: true });
@@ -1750,7 +1854,7 @@
 
       const cleanupListeners = () => {
         clearRevealTimers();
-        revealVideo.removeEventListener("playing", finishTransition);
+        revealVideo.removeEventListener("playing", onRevealPlaying);
         revealVideo.removeEventListener("error", onRevealError);
       };
 
@@ -1764,6 +1868,11 @@
         revealStartPct = currentBarPct;
         activeSegment = "reveal";
         runSmoothRevealTransition();
+      };
+
+      const onRevealPlaying = () => {
+        if (transitioned || gen !== trickGen || state !== "REVEALING") return;
+        waitForVideoFrame(revealVideo, finishTransition);
       };
 
       const onRevealError = () => {
@@ -1786,7 +1895,7 @@
       try { revealVideo.volume = 0; } catch (_) {}
       revealVideo.style.opacity = "0.001";
 
-      revealVideo.addEventListener("playing", finishTransition, { once: true });
+      revealVideo.addEventListener("playing", onRevealPlaying, { once: true });
       revealVideo.addEventListener("error", onRevealError, { once: true });
 
       revealWatchdogTimer = setTimeout(() => {
