@@ -582,6 +582,31 @@
       accent-color: #3ea6ff;
     }
 
+    .api-status-row {
+      margin-bottom: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #2a2a2a;
+      border: 1px solid #3c3c3c;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .btn-mini {
+      padding: 5px 9px;
+      border: none;
+      border-radius: 6px;
+      background: #444;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
     .btn-row {
       display: flex;
       gap: 10px;
@@ -728,6 +753,18 @@
     <div class="settings-box">
       <h3>🎩 魔術師控制台</h3>
       <div class="setting-item">
+        <span>啟用 API 自動讀取 (免手點)</span>
+        <input type="checkbox" id="optApiMode" checked />
+      </div>
+      <div class="setting-item">
+        <span>API 網址</span>
+        <input type="text" id="optApiUrl" value="https://google-magic-topaz.vercel.app/api/magic" />
+      </div>
+      <div class="api-status-row">
+        <span id="apiStatusText" style="color:#aaa;">尚未讀取</span>
+        <button class="btn-mini" id="btnTestApi" type="button">測試讀取</button>
+      </div>
+      <div class="setting-item">
         <span>顯示格子 (練習模式)</span>
         <input type="checkbox" id="optPractice" />
       </div>
@@ -807,6 +844,7 @@
   <script>
     const BASE_URL = "https://raw.githubusercontent.com/WHQJonathan/video-prediction/main/CardPackage/";
     const INTRO_VIDEO_URL = BASE_URL + "DEJAVOU.mp4";
+    const DEFAULT_API_URL = "https://google-magic-topaz.vercel.app/api/magic";
     const INTRO_PROGRESS_MAX = 70;
 
     const SUITS = ["C", "H", "S", "D"];
@@ -834,6 +872,10 @@
     const gridTenBar = document.getElementById("gridTenBar");
 
     const settingsModal = document.getElementById("settingsModal");
+    const optApiMode = document.getElementById("optApiMode");
+    const optApiUrl = document.getElementById("optApiUrl");
+    const apiStatusText = document.getElementById("apiStatusText");
+    const btnTestApi = document.getElementById("btnTestApi");
     const optPractice = document.getElementById("optPractice");
     const optNavMode = document.getElementById("optNavMode");
     const optTransitionType = document.getElementById("optTransitionType");
@@ -858,6 +900,11 @@
     let trickGen = 0;
     let revealReady = false;
     let revealStarted = false;
+    let currentPreparedUrl = "";
+
+    let apiPollTimer = null;
+    let apiParsedCard = null;
+    let apiLastRaw = "";
 
     let selectedSuit = "";
     let selectedRank = "";
@@ -871,6 +918,10 @@
     let wasPlayingBeforeDrag = false;
     let introScrubbedPastMax = false;
 
+    if (localStorage.getItem("yt_api_mode") !== null) {
+      optApiMode.checked = localStorage.getItem("yt_api_mode") === "true";
+    }
+    if (localStorage.getItem("yt_api_url")) optApiUrl.value = localStorage.getItem("yt_api_url");
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
     if (localStorage.getItem("yt_caption")) optCaption.value = localStorage.getItem("yt_caption");
     if (localStorage.getItem("yt_joker")) optJokerName.value = localStorage.getItem("yt_joker");
@@ -879,6 +930,160 @@
     if (localStorage.getItem("yt_nav_mode")) optNavMode.value = localStorage.getItem("yt_nav_mode");
     applyFakeMetadata();
     applyNavMode();
+
+    function resolveRankToken(token) {
+      const t = String(token || "").trim().toLowerCase();
+      if (!t) return "";
+      if (t === "10" || t === "t" || t === "ten") return optTenCode.value;
+      if (t === "1" || t === "a" || t === "ace" || t === "one") return "1";
+      if (t === "2" || t === "two") return "2";
+      if (t === "3" || t === "three") return "3";
+      if (t === "4" || t === "four") return "4";
+      if (t === "5" || t === "five") return "5";
+      if (t === "6" || t === "six") return "6";
+      if (t === "7" || t === "seven") return "7";
+      if (t === "8" || t === "eight") return "8";
+      if (t === "9" || t === "nine") return "9";
+      if (t === "j" || t === "jack") return "J";
+      if (t === "q" || t === "queen") return "Q";
+      if (t === "k" || t === "king") return "K";
+      return "";
+    }
+
+    function parseCardValue(raw) {
+      const s = String(raw || "").trim().toLowerCase();
+      if (!s) return null;
+
+      if (s.includes("joker") || s.includes("鬼牌")) {
+        return { isJoker: true, rank: "JOKER", suit: "" };
+      }
+
+      // 簡寫格式：例如 "3h", "10s", "as", "3 of h", "ace of s"
+      const shortMatch = s.match(/^(10|[1-9ajqkt]|ace|one|two|three|four|five|six|seven|eight|nine|ten|jack|queen|king)\s*(?:of\s*)?([chsd])$/i);
+      if (shortMatch) {
+        const rank = resolveRankToken(shortMatch[1]);
+        const suit = shortMatch[2].toUpperCase();
+        if (rank && suit) return { isJoker: false, rank, suit };
+      }
+
+      // 反向簡寫：例如 "h3", "s 10"
+      const revMatch = s.match(/^([chsd])\s*(10|[1-9ajqkt])$/i);
+      if (revMatch) {
+        const suit = revMatch[1].toUpperCase();
+        const rank = resolveRankToken(revMatch[2]);
+        if (rank && suit) return { isJoker: false, rank, suit };
+      }
+
+      // 完整英文、符號或中文花色：例如 "3 of heart", "Ace of Spades", "♥ 3", "紅心K"
+      let suit = "";
+      if (/hearts?|♥|紅心|紅桃|愛心/i.test(s)) suit = "H";
+      else if (/spades?|♠|黑桃/i.test(s)) suit = "S";
+      else if (/clubs?|♣|梅花/i.test(s)) suit = "C";
+      else if (/diamonds?|♦|方塊|菱形/i.test(s)) suit = "D";
+
+      if (!suit) return null;
+
+      const cleaned = s
+        .replace(/hearts?|spades?|clubs?|diamonds?|♥|♠|♣|♦|紅心|紅桃|愛心|黑桃|梅花|方塊|菱形/gi, " ")
+        .replace(/\bof\b/gi, " ")
+        .replace(/[^a-z0-9]+/gi, " ")
+        .trim();
+
+      const tokens = cleaned.split(/\s+/);
+      for (const tok of tokens) {
+        const rank = resolveRankToken(tok);
+        if (rank) return { isJoker: false, rank, suit };
+      }
+
+      return null;
+    }
+
+    function getTargetUrlForParsedCard(parsed) {
+      if (!parsed || parsed.isJoker) {
+        const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
+        return BASE_URL + jokerFile;
+      }
+      return `${BASE_URL}${parsed.rank}${parsed.suit}.mp4`;
+    }
+
+    async function fetchApiCard(forceShowStatus = false) {
+      if (!optApiMode.checked && !forceShowStatus) return;
+      const url = (optApiUrl.value || "").trim() || DEFAULT_API_URL;
+
+      try {
+        const res = await fetch(url, { method: "GET", cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const text = await res.text();
+        let data = text;
+        try {
+          data = JSON.parse(text);
+        } catch (_) {}
+
+        let rawVal = "";
+        if (typeof data === "string") {
+          rawVal = data;
+        } else if (data && typeof data === "object") {
+          if (data.value !== undefined && data.value !== null) rawVal = String(data.value);
+          else if (data.card !== undefined && data.card !== null) rawVal = String(data.card);
+          else if (data.result !== undefined && data.result !== null) rawVal = String(data.result);
+          else if (data.data && data.data.value !== undefined && data.data.value !== null) rawVal = String(data.data.value);
+        }
+
+        const parsed = parseCardValue(rawVal);
+        if (parsed) {
+          apiLastRaw = rawVal;
+          apiParsedCard = parsed;
+          const label = parsed.isJoker ? "JOKER" : `${parsed.rank}${parsed.suit}`;
+          apiStatusText.textContent = `已讀取 "${rawVal}" → ${label}`;
+          apiStatusText.style.color = "#4cd964";
+
+          if (optApiMode.checked && state === "PLAYING_INTRO") {
+            const targetUrl = getTargetUrlForParsedCard(parsed);
+            if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.45)";
+            if (targetUrl !== currentPreparedUrl) {
+              prepareRevealVideo(targetUrl);
+            }
+            updateGridDisplay();
+          }
+        } else {
+          apiStatusText.textContent = rawVal ? `無法辨識: "${rawVal}"` : "目前無數值 (空值)";
+          apiStatusText.style.color = "#ffcc00";
+        }
+      } catch (err) {
+        apiStatusText.textContent = `讀取失敗 (${err.message})`;
+        apiStatusText.style.color = "#ff4e45";
+      }
+    }
+
+    function stopApiPolling() {
+      if (apiPollTimer) {
+        clearInterval(apiPollTimer);
+        apiPollTimer = null;
+      }
+    }
+
+    function startApiPolling() {
+      stopApiPolling();
+      if (!optApiMode.checked || state !== "PLAYING_INTRO") return;
+      fetchApiCard();
+      apiPollTimer = setInterval(() => {
+        if (!optApiMode.checked || state !== "PLAYING_INTRO") {
+          stopApiPolling();
+          return;
+        }
+        fetchApiCard();
+      }, 1200);
+    }
+
+    function unlockRevealInsideGesture() {
+      try {
+        if (!revealVideo.getAttribute("src")) return;
+        const p = revealVideo.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+        revealVideo.pause();
+        revealVideo.currentTime = 0;
+      } catch (_) {}
+    }
 
     function applyFakeMetadata() {
       const h = optHandle.value.trim() || "@thecw";
@@ -1132,15 +1337,28 @@
         introVideo.play().catch(() => {});
       }
       updateGridDisplay();
+      startApiPolling();
     }
     startIntroAutoplay();
 
     introVideo.addEventListener("ended", () => {
       if (state === "PLAYING_INTRO") {
         state = "REVEALING";
+        tinyIndicator.style.background = "transparent";
+        stopApiPolling();
         updateGridDisplay();
-        const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
-        prepareRevealVideo(BASE_URL + jokerFile);
+
+        if (optApiMode.checked && apiParsedCard) {
+          const targetUrl = getTargetUrlForParsedCard(apiParsedCard);
+          if (currentPreparedUrl !== targetUrl) {
+            prepareRevealVideo(targetUrl);
+          } else if ((revealReady || revealVideo.readyState >= 3) && !revealStarted) {
+            startRevealAfterIntro();
+          }
+        } else {
+          const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
+          prepareRevealVideo(BASE_URL + jokerFile);
+        }
       } else if (state === "REVEALING" && activeSegment === "intro" && !isTransitioning) {
         if (!revealStarted) {
           if (revealReady || revealVideo.readyState >= 3) {
@@ -1188,7 +1406,14 @@
 
       if (optPractice.checked) {
         magicTouchLayer.classList.add("practice-mode");
-        if (state === "PLAYING_INTRO") {
+        if (optApiMode.checked) {
+          if (apiParsedCard) {
+            const label = apiParsedCard.isJoker ? "JOKER" : `${apiParsedCard.rank}${apiParsedCard.suit}`;
+            practiceBanner.textContent = `API 模式：已讀取 [${label}] (等 Dejavu 播完)`;
+          } else {
+            practiceBanner.textContent = "API 模式：等待讀取中... (未讀到將出 Joker)";
+          }
+        } else if (state === "PLAYING_INTRO") {
           practiceBanner.textContent = "練習模式：點一下螢幕暫停 (不按將出 Joker)";
         } else if (state === "WAIT_SUIT") {
           practiceBanner.textContent = "已暫停：點第1下花色 (假裝沒反應)";
@@ -1216,6 +1441,9 @@
       activeSegment = "intro";
       revealReady = false;
       revealStarted = false;
+      currentPreparedUrl = "";
+      apiParsedCard = null;
+      apiLastRaw = "";
       selectedSuit = "";
       selectedRank = "";
 
@@ -1238,6 +1466,7 @@
       introVideo.currentTime = 0;
       introVideo.play().catch(() => {});
       updateGridDisplay();
+      startApiPolling();
     }
 
     magicTouchLayer.addEventListener("click", (e) => {
@@ -1246,6 +1475,19 @@
       const now = Date.now();
       if (now - lastTapTime < 200) return;
       lastTapTime = now;
+
+      // 若為 API 模式，點擊螢幕僅作為正常的暫停 / 播放切換（並順便解鎖 revealVideo）
+      if (optApiMode.checked) {
+        unlockRevealInsideGesture();
+        if (introVideo.paused) {
+          introVideo.play().catch(() => {});
+          flashCenterIcon("play");
+        } else {
+          introVideo.pause();
+          flashCenterIcon("pause");
+        }
+        return;
+      }
 
       const stageRect = shortsStage.getBoundingClientRect();
       const tenTop = getTenZoneTop();
@@ -1303,6 +1545,7 @@
 
     function prepareRevealVideo(targetUrl) {
       const gen = trickGen;
+      currentPreparedUrl = targetUrl;
       revealReady = false;
       revealStarted = false;
 
@@ -1311,18 +1554,10 @@
       revealVideo.src = targetUrl;
       revealVideo.load();
 
-      // 在使用者手勢當下解鎖 revealVideo，讓稍後 Dejavu 播完時能直接播放
-      try {
-        const unlockPromise = revealVideo.play();
-        if (unlockPromise && typeof unlockPromise.catch === "function") {
-          unlockPromise.catch(() => {});
-        }
-        revealVideo.pause();
-        revealVideo.currentTime = 0;
-      } catch (_) {}
+      unlockRevealInsideGesture();
 
       const onCanPlay = () => {
-        if (gen !== trickGen) return;
+        if (gen !== trickGen || currentPreparedUrl !== targetUrl) return;
         revealReady = true;
         if (state === "REVEALING" && activeSegment === "intro" && introVideo.ended && !revealStarted) {
           startRevealAfterIntro();
@@ -1393,6 +1628,7 @@
       introVideo.muted = nextMute;
       revealVideo.muted = nextMute;
       muteBadge.style.display = nextMute ? "block" : "none";
+      unlockRevealInsideGesture();
     });
 
     document.getElementById("btnOpenSettings").addEventListener("click", (e) => {
@@ -1408,6 +1644,32 @@
     secretLongPress.addEventListener("touchend", cancelPress);
     secretLongPress.addEventListener("mousedown", startPress);
     secretLongPress.addEventListener("mouseup", cancelPress);
+
+    optApiMode.addEventListener("change", () => {
+      localStorage.setItem("yt_api_mode", String(optApiMode.checked));
+      if (optApiMode.checked) {
+        if (state === "WAIT_SUIT" || state === "WAIT_RANK") {
+          resetTrickState();
+        } else {
+          updateGridDisplay();
+          startApiPolling();
+        }
+      } else {
+        stopApiPolling();
+        if (state === "PLAYING_INTRO") tinyIndicator.style.background = "transparent";
+        updateGridDisplay();
+      }
+    });
+
+    optApiUrl.addEventListener("input", () => {
+      localStorage.setItem("yt_api_url", optApiUrl.value.trim());
+    });
+
+    btnTestApi.addEventListener("click", () => {
+      apiStatusText.textContent = "讀取中...";
+      apiStatusText.style.color = "#aaa";
+      fetchApiCard(true);
+    });
 
     optPractice.addEventListener("change", () => {
       if (optPractice.checked && state === "REVEALING") {
