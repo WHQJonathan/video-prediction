@@ -26,7 +26,8 @@
 
     html, body {
       width: 100%;
-      height: 100%;
+      height: 100vh;
+      height: 100lvh;
       overflow: hidden;
       background-color: var(--yt-bg);
       color: var(--yt-text);
@@ -35,7 +36,10 @@
 
     .shorts-app {
       position: fixed;
-      inset: 0;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
       display: flex;
       flex-direction: column;
       width: 100%;
@@ -76,7 +80,6 @@
       pointer-events: none;
     }
 
-    /* 閃白/柔光轉場層 */
     #flashOverlay {
       position: absolute;
       inset: 0;
@@ -174,7 +177,7 @@
     .shorts-right-actions {
       position: absolute;
       right: 10px;
-      bottom: 16px;
+      bottom: 14px;
       z-index: 5;
       display: flex;
       flex-direction: column;
@@ -213,7 +216,7 @@
       position: absolute;
       left: 14px;
       right: 68px;
-      bottom: 16px;
+      bottom: 14px;
       z-index: 5;
       display: flex;
       flex-direction: column;
@@ -291,7 +294,7 @@
       z-index: 68;
       display: flex;
       align-items: flex-end;
-      padding-bottom: 3px;
+      padding-bottom: 2px;
       cursor: pointer;
       touch-action: none;
     }
@@ -332,8 +335,9 @@
       transform: translateY(-50%) scale(1.5);
     }
 
+    /* 修正：極簡貼底導覽列，去掉過多底部留白 */
     .shorts-bottom-nav {
-      padding: 6px 14px calc(max(6px, env(safe-area-inset-bottom, 6px) * 0.65)) 14px;
+      padding: 4px 12px 8px 12px;
       background: #000000;
       display: flex;
       align-items: center;
@@ -344,8 +348,8 @@
 
     .nav-pill-bg {
       background: var(--yt-pill-nav);
-      border-radius: 22px;
-      height: 40px;
+      border-radius: 20px;
+      height: 38px;
       width: 100%;
       display: flex;
       align-items: center;
@@ -353,11 +357,38 @@
     }
 
     .nav-avatar {
-      width: 23px;
-      height: 23px;
+      width: 22px;
+      height: 22px;
       border-radius: 50%;
       background: linear-gradient(135deg, #6dd5fa, #2980b9);
       border: 1px solid rgba(255,255,255,0.6);
+    }
+
+    /* 模式二：懸浮透明底欄（影片延伸到底，零黑塊） */
+    .shorts-app.nav-floating .shorts-bottom-nav {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.65), transparent);
+      padding: 6px 12px 10px 12px;
+    }
+    .shorts-app.nav-floating .nav-pill-bg {
+      background: rgba(33, 33, 33, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .shorts-app.nav-floating .shorts-bottom-info,
+    .shorts-app.nav-floating .shorts-right-actions {
+      bottom: 64px;
+    }
+    .shorts-app.nav-floating .shorts-progress-touch {
+      bottom: 54px;
+    }
+
+    /* 模式三：隱藏底欄（全螢幕純影片） */
+    .shorts-app.nav-hidden .shorts-bottom-nav {
+      display: none;
     }
 
     #centerFeedback {
@@ -488,7 +519,7 @@
 
     #tinyIndicator {
       position: fixed;
-      bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+      bottom: 54px;
       right: 6px;
       width: 5px;
       height: 5px;
@@ -576,7 +607,7 @@
 </head>
 <body>
 
-  <div class="shorts-app">
+  <div class="shorts-app" id="shortsApp">
     <div class="shorts-stage" id="shortsStage">
       <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
       <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
@@ -704,6 +735,14 @@
         <input type="checkbox" id="optPractice" />
       </div>
       <div class="setting-item">
+        <span>底部導覽列樣式</span>
+        <select id="optNavMode">
+          <option value="compact">貼底緊湊 (黑底極窄)</option>
+          <option value="floating">懸浮透明 (影片滿版到底)</option>
+          <option value="hidden">隱藏底欄 (純影片)</option>
+        </select>
+      </div>
+      <div class="setting-item">
         <span>過場轉場效果</span>
         <select id="optTransitionType">
           <option value="crossfade">柔順淡入淡出 (推薦)</option>
@@ -776,6 +815,7 @@
     const SUITS = ["C", "H", "S", "D"];
     const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "J", "Q", "K"];
 
+    const shortsApp = document.getElementById("shortsApp");
     const shortsStage = document.getElementById("shortsStage");
     const bottomNav = document.getElementById("bottomNav");
     const introVideo = document.getElementById("introVideo");
@@ -798,6 +838,7 @@
 
     const settingsModal = document.getElementById("settingsModal");
     const optPractice = document.getElementById("optPractice");
+    const optNavMode = document.getElementById("optNavMode");
     const optTransitionType = document.getElementById("optTransitionType");
     const optTransitionSpeed = document.getElementById("optTransitionSpeed");
     const optSuitLayout = document.getElementById("optSuitLayout");
@@ -812,8 +853,8 @@
     const SVG_PLAY = `<svg width="32" height="32" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
     const SVG_PAUSE = `<svg width="30" height="30" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 
-    let state = "PLAYING_INTRO"; // PLAYING_INTRO | WAIT_SUIT | WAIT_RANK | REVEALING
-    let activeSegment = "intro";   // "intro" | "reveal"
+    let state = "PLAYING_INTRO";
+    let activeSegment = "intro";
     let isTransitioning = false;
     let transitionCleanupTimer = null;
 
@@ -834,7 +875,9 @@
     if (localStorage.getItem("yt_joker")) optJokerName.value = localStorage.getItem("yt_joker");
     if (localStorage.getItem("yt_trans_type")) optTransitionType.value = localStorage.getItem("yt_trans_type");
     if (localStorage.getItem("yt_trans_speed")) optTransitionSpeed.value = localStorage.getItem("yt_trans_speed");
+    if (localStorage.getItem("yt_nav_mode")) optNavMode.value = localStorage.getItem("yt_nav_mode");
     applyFakeMetadata();
+    applyNavMode();
 
     function applyFakeMetadata() {
       const h = optHandle.value.trim() || "@thecw";
@@ -844,6 +887,16 @@
       const shortMark = h.replace("@", "").slice(0, 2).toLowerCase() || "cw";
       document.getElementById("dispAvatar").textContent = shortMark;
       document.getElementById("dispBadge").textContent = shortMark;
+    }
+
+    function applyNavMode() {
+      shortsApp.classList.remove("nav-floating", "nav-hidden");
+      if (optNavMode.value === "floating") {
+        shortsApp.classList.add("nav-floating");
+      } else if (optNavMode.value === "hidden") {
+        shortsApp.classList.add("nav-hidden");
+      }
+      updateGridDisplay();
     }
 
     function clearVideoEffects() {
@@ -862,7 +915,6 @@
       revealVideo.volume = 1;
     }
 
-    // 瞬間切換（給手指拖曳進度條使用）
     function showSegmentInstant(seg, shouldPlay) {
       clearVideoEffects();
       activeSegment = seg;
@@ -885,7 +937,6 @@
       }
     }
 
-    // 平滑無跳動過場（確保 revealVideo 第1格已開始播放才淡入）
     function runSmoothRevealTransition() {
       clearVideoEffects();
       isTransitioning = true;
@@ -894,7 +945,6 @@
       const dur = parseInt(optTransitionSpeed.value, 10) || 500;
       const halfDur = Math.round(dur * 0.45);
 
-      // 保持 introVideo 在底層持續顯示，避免透出黑底
       introVideo.style.opacity = "1";
       introVideo.style.pointerEvents = "none";
 
@@ -907,14 +957,12 @@
         revealVideo.style.transform = "scale(1.06)";
       }
 
-      // 強制瀏覽器套用初始狀態
       void revealVideo.offsetWidth;
 
       const easeStr = "cubic-bezier(0.25, 0.1, 0.25, 1)";
       introVideo.style.transition = `transform ${dur}ms ${easeStr}, filter ${dur}ms ${easeStr}`;
       revealVideo.style.transition = `opacity ${dur}ms ${easeStr}, transform ${dur}ms ${easeStr}, filter ${dur}ms ${easeStr}`;
 
-      // 啟動淡入與特效
       revealVideo.style.opacity = "1";
       revealVideo.style.filter = "blur(0px)";
       revealVideo.style.transform = "scale(1)";
@@ -932,7 +980,6 @@
         }, halfDur);
       }
 
-      // 音量平順交接（支援 Android / 桌機）
       const steps = 10;
       let stepIdx = 0;
       const volTimer = setInterval(() => {
@@ -945,7 +992,6 @@
         if (stepIdx >= steps) clearInterval(volTimer);
       }, Math.max(20, dur / steps));
 
-      // 過場結束後收尾並暫停底層 DEJAVOU
       transitionCleanupTimer = setTimeout(() => {
         introVideo.pause();
         introVideo.style.transition = "none";
@@ -964,7 +1010,6 @@
       }, dur + 40);
     }
 
-    // 60fps 連續時間軸進度條
     function updateProgressLoop() {
       if (!isDraggingBar) {
         if (state !== "REVEALING" || activeSegment === "intro") {
@@ -974,7 +1019,6 @@
               currentBarPct = introScrubbedPastMax ? Math.max(currentBarPct, mapped) : mapped;
               progressFill.style.width = currentBarPct + "%";
             } else if (!isTransitioning && introSwitchTime > 0) {
-              // 從 DEJAVOU 拉回重播走到交接點 -> 再用平滑過場切進撲克牌
               if (introVideo.currentTime >= introSwitchTime - 0.12) {
                 revealVideo.currentTime = 0;
                 activeSegment = "reveal";
@@ -1112,6 +1156,13 @@
       }, 650);
     }
 
+    function getTenZoneTop() {
+      if (optNavMode.value === "hidden") {
+        return window.innerHeight - 52;
+      }
+      return bottomNav.getBoundingClientRect().top;
+    }
+
     function updateGridDisplay() {
       gridSuit2x2.classList.remove("active-grid");
       gridSuit4Cols.classList.remove("active-grid");
@@ -1124,7 +1175,8 @@
         return;
       }
 
-      gridTenBar.style.height = bottomNav.getBoundingClientRect().height + "px";
+      const tenH = optNavMode.value === "hidden" ? 52 : Math.max(46, bottomNav.getBoundingClientRect().height);
+      gridTenBar.style.height = tenH + "px";
       magicTouchLayer.style.display = "flex";
 
       if (optPractice.checked) {
@@ -1185,7 +1237,7 @@
       lastTapTime = now;
 
       const stageRect = shortsStage.getBoundingClientRect();
-      const navRect = bottomNav.getBoundingClientRect();
+      const tenTop = getTenZoneTop();
       const x = e.clientX;
       const y = e.clientY;
 
@@ -1214,12 +1266,14 @@
         updateGridDisplay();
 
       } else if (state === "WAIT_RANK") {
-        if (optEnableTen.checked && y >= navRect.top) {
+        if (optEnableTen.checked && y >= tenTop) {
           selectedRank = optTenCode.value;
         } else {
-          const clampedY = Math.max(stageRect.top, Math.min(stageRect.bottom - 1, y));
+          const rankBottom = optEnableTen.checked ? tenTop : stageRect.bottom;
+          const rankHeight = Math.max(100, rankBottom - stageRect.top);
+          const clampedY = Math.max(stageRect.top, Math.min(rankBottom - 1, y));
           const col = Math.min(2, Math.floor((x / stageRect.width) * 3));
-          const row = Math.min(3, Math.floor(((clampedY - stageRect.top) / stageRect.height) * 4));
+          const row = Math.min(3, Math.floor(((clampedY - stageRect.top) / rankHeight) * 4));
           selectedRank = RANKS[row * 3 + col];
         }
 
@@ -1229,7 +1283,6 @@
         if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
         updateGridDisplay();
 
-        // 點完最後一下先讓 DEJAVOU 繼續動起來消除停頓感，背景同步載入撲克牌影片
         if (introVideo.paused && !introVideo.ended) {
           introVideo.play().catch(() => {});
         }
@@ -1250,7 +1303,6 @@
         revealVideo.play().catch((err) => console.warn("結果播放失敗:", err));
       };
 
-      // 等待第1格畫面真正開始播放 (playing)，確保無任何黑屏跳格再進行平滑轉場
       const onPlayingFirstFrame = () => {
         if (state !== "REVEALING") return;
         introSwitchTime = introVideo.currentTime || introVideo.duration || 0;
@@ -1310,6 +1362,10 @@
       }
     });
 
+    optNavMode.addEventListener("change", () => {
+      localStorage.setItem("yt_nav_mode", optNavMode.value);
+      applyNavMode();
+    });
     optTransitionType.addEventListener("change", () => localStorage.setItem("yt_trans_type", optTransitionType.value));
     optTransitionSpeed.addEventListener("change", () => localStorage.setItem("yt_trans_speed", optTransitionSpeed.value));
     optSuitLayout.addEventListener("change", updateGridDisplay);
