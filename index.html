@@ -969,6 +969,8 @@
       return /FBAN|FBAV|FB_IAB|FBIOS|Messenger|Instagram|Line\/|MicroMessenger|BytedanceWebview/i.test(ua);
     }
 
+    const IN_APP_BROWSER = isInAppBrowser();
+
     function showPersistentPlayPrompt() {
       introNeedsTap = true;
       feedbackIconBox.innerHTML = SVG_PLAY;
@@ -1123,6 +1125,7 @@
     }
 
     function unlockRevealInsideGesture() {
+      if (IN_APP_BROWSER) return;
       if (revealStarted || state === "REVEALING") return;
       if (!revealVideo.getAttribute("src")) return;
       try {
@@ -1400,7 +1403,7 @@
       introVideo.muted = false;
       hidePersistentPlayPrompt();
 
-      if (optIabPrompt.checked && isInAppBrowser()) {
+      if (optIabPrompt.checked && IN_APP_BROWSER) {
         iabModal.style.display = "flex";
         updateGridDisplay();
         startApiPolling();
@@ -1417,7 +1420,6 @@
         try {
           await introVideo.play();
         } catch (err2) {
-          // 在 Messenger / LINE 內建瀏覽器中連靜音自動播放也被擋時，顯示自然的播放鈕
           showPersistentPlayPrompt();
         }
       }
@@ -1439,11 +1441,24 @@
           ? getTargetUrlForParsedCard(apiParsedCard)
           : BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
 
+        if (IN_APP_BROWSER) {
+          // 內建瀏覽器直接使用同一個已授權的影片元素切換，避免雙影片解碼衝突與卡死
+          currentPreparedUrl = targetUrl;
+          revealStarted = true;
+          switchRevealToSingleVideo(trickGen);
+          return;
+        }
+
         if (currentPreparedUrl !== targetUrl) {
           preloadRevealVideo(targetUrl);
         }
         startRevealAfterIntro();
       } else if (state === "REVEALING" && activeSegment === "intro" && !isTransitioning) {
+        if (IN_APP_BROWSER) {
+          revealStarted = true;
+          switchRevealToSingleVideo(trickGen);
+          return;
+        }
         if (!revealStarted) {
           startRevealAfterIntro();
         } else {
@@ -1567,7 +1582,6 @@
       if (now - lastTapTime < 200) return;
       lastTapTime = now;
 
-      // 若在 WebView 裡開頭自動播放被擋，第一次點擊先啟動播放，不進入暗鍵狀態
       if (introNeedsTap && state === "PLAYING_INTRO") {
         hidePersistentPlayPrompt();
         introVideo.muted = false;
@@ -1654,6 +1668,9 @@
       currentPreparedUrl = targetUrl;
       revealStarted = false;
 
+      // 在 App 內建瀏覽器中不提前啟動第二個影片解碼器，只記錄網址
+      if (IN_APP_BROWSER) return;
+
       revealVideo.muted = introVideo.muted;
       try { revealVideo.volume = 0; } catch (_) {}
       revealVideo.src = targetUrl;
@@ -1668,6 +1685,10 @@
       revealVideo.pause();
       revealVideo.style.opacity = "0";
       revealVideo.style.pointerEvents = "none";
+      if (revealVideo.getAttribute("src")) {
+        revealVideo.removeAttribute("src");
+        revealVideo.load();
+      }
 
       introSwitchTime = Number.isFinite(introVideo.duration) && introVideo.duration > 0
         ? introVideo.duration
@@ -1679,19 +1700,51 @@
       introVideo.style.pointerEvents = "auto";
       introVideo.src = currentPreparedUrl;
       introVideo.load();
-      introVideo.play().catch(() => {
-        if (gen === trickGen && !introVideo.muted) {
-          introVideo.muted = true;
-          muteBadge.style.display = "block";
-          introVideo.play().catch(() => {});
+
+      const tryPlaySingle = () => {
+        const p = introVideo.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (gen !== trickGen || state !== "REVEALING") return;
+            if (!introVideo.muted) {
+              introVideo.muted = true;
+              muteBadge.style.display = "block";
+              introVideo.play().catch(() => {
+                if (gen === trickGen && state === "REVEALING") {
+                  showPersistentPlayPrompt();
+                }
+              });
+            } else {
+              showPersistentPlayPrompt();
+            }
+          });
         }
-      });
+      };
+
+      const onErrorFallback = () => {
+        if (gen !== trickGen || state !== "REVEALING") return;
+        const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
+        if (currentPreparedUrl !== jokerUrl) {
+          currentPreparedUrl = jokerUrl;
+          introVideo.src = jokerUrl;
+          introVideo.load();
+          tryPlaySingle();
+        }
+      };
+      introVideo.addEventListener("error", onErrorFallback, { once: true });
+
+      tryPlaySingle();
     }
 
     function startRevealAfterIntro() {
       if (revealStarted || state !== "REVEALING") return;
       revealStarted = true;
       const gen = trickGen;
+
+      if (IN_APP_BROWSER) {
+        switchRevealToSingleVideo(gen);
+        return;
+      }
 
       let transitioned = false;
 
@@ -1731,13 +1784,11 @@
       }
       revealVideo.muted = introVideo.muted;
       try { revealVideo.volume = 0; } catch (_) {}
-      // 讓 WebView 將圖層視為可見以確保解碼啟動，視覺上仍維持完全透明直到轉場
       revealVideo.style.opacity = "0.001";
 
       revealVideo.addEventListener("playing", finishTransition, { once: true });
       revealVideo.addEventListener("error", onRevealError, { once: true });
 
-      // 3 秒逾時保護：若 WebView 延遲或雙影片解碼器卡住，自動切換單影片或強制完成轉場
       revealWatchdogTimer = setTimeout(() => {
         if (transitioned || gen !== trickGen || state !== "REVEALING") return;
         if (revealVideo.readyState >= 2 && !revealVideo.paused) {
@@ -1778,6 +1829,7 @@
         if (vid.ended && (activeSegment === "reveal" || usingSingleVideoFallback)) {
           vid.currentTime = 0;
         }
+        hidePersistentPlayPrompt();
         vid.play().catch(() => {});
         flashCenterIcon("play");
       } else {
