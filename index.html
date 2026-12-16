@@ -72,6 +72,7 @@
     #introVideo {
       z-index: 1;
       opacity: 1;
+      pointer-events: auto;
     }
 
     #revealVideo {
@@ -818,15 +819,17 @@
       <div class="setting-item">
         <span>過場轉場效果</span>
         <select id="optTransitionType">
-          <option value="crossfade">柔順淡入淡出 (推薦)</option>
+          <option value="cut" selected>無縫直切 (最像連續播放)</option>
+          <option value="crossfade">柔順淡入淡出</option>
           <option value="blur">電影柔焦過場</option>
           <option value="zoom">微縮放魔法過場</option>
           <option value="flash">柔光閃白過場</option>
         </select>
       </div>
       <div class="setting-item">
-        <span>過場速度</span>
+        <span>過場速度 (非直切時)</span>
         <select id="optTransitionSpeed">
+          <option value="200">極速滑順 (0.2秒)</option>
           <option value="300">快速 (0.3秒)</option>
           <option value="500" selected>標準滑順 (0.5秒)</option>
           <option value="800">慢速柔和 (0.8秒)</option>
@@ -940,11 +943,18 @@
     let state = "PLAYING_INTRO";
     let activeSegment = "intro";
     let isTransitioning = false;
+    let isStartRevealInFlight = false;
+    let replayPending = false;
+    let revealAttemptToken = 0;
     let transitionCleanupTimer = null;
+    let flashHalfTimer = null;
+    let volFadeTimer = null;
 
     let trickGen = 0;
     let revealStarted = false;
+    let revealUnlocked = false;
     let currentPreparedUrl = "";
+    let currentPreparedIsStandby = false;
     let currentBlobUrl = "";
     let blobFetchForUrl = "";
     let usingSingleVideoFallback = false;
@@ -993,10 +1003,26 @@
 
     function isInAppBrowser() {
       const ua = navigator.userAgent || navigator.vendor || "";
-      return /FBAN|FBAV|FB_IAB|FBIOS|Messenger|Instagram|Line\/|MicroMessenger|BytedanceWebview/i.test(ua);
+      return /FBAN|FBAV|FB_IAB|FBIOS|Messenger|Orca|Instagram|Line\/|MicroMessenger|BytedanceWebview/i.test(ua);
     }
 
     const IN_APP_BROWSER = isInAppBrowser();
+
+    if (IN_APP_BROWSER) {
+      revealVideo.style.display = "none";
+    }
+
+    function getTransitionLeadSeconds() {
+      if (IN_APP_BROWSER) {
+        return currentBlobUrl ? 0.03 : 0;
+      }
+      const type = optTransitionType.value;
+      if (type === "cut") {
+        return revealVideo.readyState >= 3 ? 0.24 : 0.34;
+      }
+      const durSec = (parseInt(optTransitionSpeed.value, 10) || 500) / 1000;
+      return Math.min(0.7, durSec * 0.75 + 0.18);
+    }
 
     function revokeCurrentBlob() {
       if (currentBlobUrl) {
@@ -1185,8 +1211,8 @@
           if (optApiMode.checked && state === "PLAYING_INTRO") {
             const targetUrl = getTargetUrlForParsedCard(parsed);
             if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.45)";
-            if (targetUrl !== currentPreparedUrl) {
-              preloadRevealVideo(targetUrl);
+            if (targetUrl !== currentPreparedUrl || currentPreparedIsStandby) {
+              preloadRevealVideo(targetUrl, false);
             }
             updateGridDisplay();
           }
@@ -1222,16 +1248,29 @@
 
     function unlockRevealInsideGesture() {
       if (IN_APP_BROWSER) return;
-      if (revealStarted || state === "REVEALING") return;
+      if (revealStarted || revealUnlocked) return;
+      if (!revealVideo.getAttribute("src")) {
+        const standbyUrl = getBestKnownRevealUrl();
+        preloadRevealVideo(standbyUrl, !(optApiMode.checked && apiParsedCard));
+      }
       if (!revealVideo.getAttribute("src")) return;
+
+      const introWasPlaying = !introVideo.paused && !introVideo.ended;
       try {
+        revealVideo.muted = introVideo.muted;
+        try { revealVideo.volume = 0; } catch (_) {}
         const p = revealVideo.play();
         if (p && typeof p.catch === "function") p.catch(() => {});
         revealVideo.pause();
-        if (revealVideo.readyState >= 1) {
+        revealUnlocked = true;
+        if (revealVideo.readyState >= 1 && revealVideo.currentTime > 0.05) {
           revealVideo.currentTime = 0;
         }
       } catch (_) {}
+
+      if (introWasPlaying && introVideo.paused && !introVideo.ended) {
+        introVideo.play().catch(() => {});
+      }
     }
 
     function applyFakeMetadata() {
@@ -1281,7 +1320,17 @@
         clearTimeout(transitionCleanupTimer);
         transitionCleanupTimer = null;
       }
+      if (flashHalfTimer) {
+        clearTimeout(flashHalfTimer);
+        flashHalfTimer = null;
+      }
+      if (volFadeTimer) {
+        clearInterval(volFadeTimer);
+        volFadeTimer = null;
+      }
       isTransitioning = false;
+      isStartRevealInFlight = false;
+      replayPending = false;
       [introVideo, revealVideo, flashOverlay].forEach((el) => {
         el.style.transition = "none";
         el.style.transform = "";
@@ -1293,6 +1342,7 @@
     }
 
     function showSegmentInstant(seg, shouldPlay) {
+      revealAttemptToken++;
       clearVideoEffects();
       hideFreezeCanvas();
       activeSegment = seg;
@@ -1318,9 +1368,27 @@
     function runSmoothRevealTransition() {
       clearVideoEffects();
       hideFreezeCanvas();
-      isTransitioning = true;
 
       const type = optTransitionType.value;
+
+      if (type === "cut") {
+        revealVideo.style.transition = "none";
+        revealVideo.style.opacity = "1";
+        revealVideo.style.transform = "";
+        revealVideo.style.filter = "";
+        revealVideo.style.pointerEvents = "auto";
+        revealVideo.volume = 1;
+
+        introVideo.pause();
+        introVideo.style.transition = "none";
+        introVideo.style.opacity = "0";
+        introVideo.style.pointerEvents = "none";
+        introVideo.volume = 1;
+        return;
+      }
+
+      isTransitioning = true;
+      const gen = trickGen;
       const dur = parseInt(optTransitionSpeed.value, 10) || 500;
       const halfDur = Math.round(dur * 0.45);
 
@@ -1352,8 +1420,9 @@
         introVideo.style.transform = "scale(0.96)";
       } else if (type === "flash") {
         flashOverlay.style.transition = `opacity ${halfDur}ms ease-out`;
-        flashOverlay.style.opacity = "0.75";
-        setTimeout(() => {
+        flashOverlay.style.opacity = "0.8";
+        flashHalfTimer = setTimeout(() => {
+          if (gen !== trickGen || state !== "REVEALING") return;
           flashOverlay.style.transition = `opacity ${dur - halfDur}ms ease-in`;
           flashOverlay.style.opacity = "0";
         }, halfDur);
@@ -1361,17 +1430,21 @@
 
       const steps = 10;
       let stepIdx = 0;
-      const volTimer = setInterval(() => {
+      volFadeTimer = setInterval(() => {
         stepIdx++;
         const p = Math.min(1, stepIdx / steps);
         try {
           introVideo.volume = Math.max(0, 1 - p);
-          revealVideo.volume = Math.min(1, p);
+          revealVideo.volume = Math.min(1, p * 1.4);
         } catch (_) {}
-        if (stepIdx >= steps) clearInterval(volTimer);
-      }, Math.max(20, dur / steps));
+        if (stepIdx >= steps) {
+          clearInterval(volFadeTimer);
+          volFadeTimer = null;
+        }
+      }, Math.max(16, dur / steps));
 
       transitionCleanupTimer = setTimeout(() => {
+        if (gen !== trickGen) return;
         introVideo.pause();
         introVideo.style.transition = "none";
         introVideo.style.opacity = "0";
@@ -1387,6 +1460,16 @@
         isTransitioning = false;
         transitionCleanupTimer = null;
       }, dur + 40);
+    }
+
+    function maybePreloadStandbyJoker() {
+      if (state !== "PLAYING_INTRO" || currentPreparedUrl) return;
+      if (optApiMode.checked && apiParsedCard) return;
+      const minTime = optApiMode.checked ? 2.0 : 1.2;
+      if (introVideo.readyState >= 4 && introVideo.currentTime >= minTime) {
+        const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
+        preloadRevealVideo(jokerUrl, true);
+      }
     }
 
     function updateProgressLoop() {
@@ -1405,8 +1488,11 @@
         } else if (state !== "REVEALING" || activeSegment === "intro") {
           if (Number.isFinite(introVideo.duration) && introVideo.duration > 0 && !introVideo.paused && !introVideo.ended) {
             introDurationCached = introVideo.duration;
+            maybePreloadStandbyJoker();
 
-            if (!IN_APP_BROWSER && !revealStarted && introVideo.duration > 1 && introVideo.currentTime >= introVideo.duration - 0.12) {
+            const lead = getTransitionLeadSeconds();
+
+            if (!revealStarted && lead > 0 && introVideo.duration > 1 && introVideo.currentTime >= introVideo.duration - lead) {
               const hasPreselected = (state === "REVEALING") || (state === "PLAYING_INTRO" && optApiMode.checked && apiParsedCard);
               if (hasPreselected) {
                 triggerEndOfIntroReveal();
@@ -1417,13 +1503,30 @@
               const mapped = Math.min(INTRO_PROGRESS_MAX, (introVideo.currentTime / introVideo.duration) * INTRO_PROGRESS_MAX);
               currentBarPct = introScrubbedPastMax ? Math.max(currentBarPct, mapped) : mapped;
               progressFill.style.width = currentBarPct + "%";
-            } else if (!isTransitioning && introSwitchTime > 0) {
-              if (introVideo.currentTime >= introSwitchTime - 0.12) {
-                revealVideo.currentTime = 0;
-                activeSegment = "reveal";
+            } else if (!isTransitioning && !isStartRevealInFlight && !replayPending && introSwitchTime > 0) {
+              if (introVideo.currentTime >= Math.max(0.2, introSwitchTime - lead)) {
+                replayPending = true;
+                const attemptToken = ++revealAttemptToken;
+                if (revealVideo.readyState >= 1 && revealVideo.currentTime > 0.05) {
+                  try { revealVideo.currentTime = 0; } catch (_) {}
+                }
+                revealVideo.muted = introVideo.muted;
+                try { revealVideo.volume = optTransitionType.value === "cut" ? 1 : 0; } catch (_) {}
+                revealVideo.style.opacity = "0.001";
                 revealVideo.play().then(() => {
-                  runSmoothRevealTransition();
-                }).catch(() => showSegmentInstant("reveal", true));
+                  if (attemptToken !== revealAttemptToken) return;
+                  waitForVideoFrame(revealVideo, () => {
+                    if (attemptToken !== revealAttemptToken) return;
+                    replayPending = false;
+                    if (state !== "REVEALING" || activeSegment !== "intro") return;
+                    activeSegment = "reveal";
+                    runSmoothRevealTransition();
+                  });
+                }).catch(() => {
+                  if (attemptToken !== revealAttemptToken) return;
+                  replayPending = false;
+                  showSegmentInstant("reveal", true);
+                });
               } else {
                 currentBarPct = Math.min(INTRO_PROGRESS_MAX, (introVideo.currentTime / introSwitchTime) * INTRO_PROGRESS_MAX);
                 progressFill.style.width = currentBarPct + "%";
@@ -1500,7 +1603,7 @@
     function jumpToRevealProgressDual(ratio) {
       const targetUrl = getBestKnownRevealUrl();
       if (currentPreparedUrl !== targetUrl) {
-        preloadRevealVideo(targetUrl);
+        preloadRevealVideo(targetUrl, false);
       }
       state = "REVEALING";
       revealStarted = true;
@@ -1537,7 +1640,6 @@
       currentBarPct = pct;
       progressFill.style.width = pct + "%";
 
-      // 1) 單影片模式（Messenger / WebView 接續兩段）：0~70% 切回第一段，70~100% 切到結果段
       if (usingSingleVideoFallback && state === "REVEALING") {
         hideFreezeCanvas();
         if (pct < INTRO_PROGRESS_MAX) {
@@ -1566,7 +1668,6 @@
         return;
       }
 
-      // 2) 尚未揭曉前（仍在第一段）
       if (state !== "REVEALING" || !revealStarted) {
         if (pct <= INTRO_PROGRESS_MAX) {
           introScrubbedPastMax = false;
@@ -1574,7 +1675,6 @@
             introVideo.currentTime = (pct / INTRO_PROGRESS_MAX) * introVideo.duration;
           }
         } else {
-          // 若已選好牌（手動或 API 已讀到），直接拖過 70% 就無縫進入揭曉段對應位置
           const hasChosenCard = (state === "REVEALING") || (optApiMode.checked && apiParsedCard);
           if (hasChosenCard) {
             const ratio = Math.max(0, Math.min(1, (pct - INTRO_PROGRESS_MAX) / (100 - INTRO_PROGRESS_MAX)));
@@ -1600,7 +1700,6 @@
         return;
       }
 
-      // 3) 一般雙影片模式已進入揭曉後：0~70% 切回第一段，70~100% 在揭曉段拖拉
       if (pct < INTRO_PROGRESS_MAX) {
         showSegmentInstant("intro", false);
         const ratio = Math.max(0, Math.min(1, pct / INTRO_PROGRESS_MAX));
@@ -1711,7 +1810,7 @@
         muteBadge.style.display = "none";
       } catch (err) {
         introVideo.muted = true;
-        revealVideo.muted = true;
+        if (!IN_APP_BROWSER) revealVideo.muted = true;
         muteBadge.style.display = "block";
         try {
           await introVideo.play();
@@ -1744,7 +1843,7 @@
         }
 
         if (currentPreparedUrl !== targetUrl) {
-          preloadRevealVideo(targetUrl);
+          preloadRevealVideo(targetUrl, false);
         }
         startRevealAfterIntro();
       } else if (state === "REVEALING" && activeSegment === "intro") {
@@ -1767,12 +1866,23 @@
 
       if (state === "PLAYING_INTRO" || (state === "REVEALING" && activeSegment === "intro" && !revealStarted)) {
         triggerEndOfIntroReveal();
-      } else if (state === "REVEALING" && activeSegment === "intro" && !isTransitioning) {
+      } else if (
+        state === "REVEALING" &&
+        activeSegment === "intro" &&
+        !isTransitioning &&
+        !isStartRevealInFlight &&
+        !replayPending &&
+        introSwitchTime > 0
+      ) {
         if (IN_APP_BROWSER) {
           switchRevealToSingleVideo(trickGen);
           return;
         }
-        revealVideo.currentTime = 0;
+        if (revealVideo.readyState >= 1 && revealVideo.currentTime > 0.05) {
+          try { revealVideo.currentTime = 0; } catch (_) {}
+        }
+        revealVideo.muted = introVideo.muted;
+        revealVideo.style.opacity = "0.001";
         activeSegment = "reveal";
         revealVideo.play().then(() => runSmoothRevealTransition()).catch(() => showSegmentInstant("reveal", true));
       }
@@ -1844,6 +1954,7 @@
     function resetTrickState() {
       trickGen++;
       singleSrcToken++;
+      revealAttemptToken++;
       clearVideoEffects();
       hideFreezeCanvas();
       revokeCurrentBlob();
@@ -1856,17 +1967,20 @@
       pendingDualSeekRatio = null;
       resumeAfterSingleMeta = false;
       currentPreparedUrl = "";
+      currentPreparedIsStandby = false;
       apiParsedCard = null;
       apiLastRaw = "";
       selectedSuit = "";
       selectedRank = "";
       hidePersistentPlayPrompt();
 
-      revealVideo.pause();
-      revealVideo.style.opacity = "0";
-      revealVideo.style.pointerEvents = "none";
-      revealVideo.removeAttribute("src");
-      revealVideo.load();
+      if (!IN_APP_BROWSER) {
+        revealVideo.pause();
+        revealVideo.style.opacity = "0";
+        revealVideo.style.pointerEvents = "none";
+        revealVideo.removeAttribute("src");
+        revealVideo.load();
+      }
 
       introVideo.style.opacity = "1";
       introVideo.style.pointerEvents = "auto";
@@ -1901,26 +2015,27 @@
       if (introNeedsTap && state === "PLAYING_INTRO") {
         hidePersistentPlayPrompt();
         introVideo.muted = false;
-        revealVideo.muted = false;
+        if (!IN_APP_BROWSER) revealVideo.muted = false;
         muteBadge.style.display = "none";
+        unlockRevealInsideGesture();
         introVideo.play().catch(() => {
           introVideo.muted = true;
-          revealVideo.muted = true;
+          if (!IN_APP_BROWSER) revealVideo.muted = true;
           muteBadge.style.display = "block";
           introVideo.play().catch(() => {});
         });
-        unlockRevealInsideGesture();
         return;
       }
 
       if (optApiMode.checked) {
-        unlockRevealInsideGesture();
         if (introVideo.paused) {
+          unlockRevealInsideGesture();
           introVideo.play().catch(() => {});
           flashCenterIcon("play");
         } else {
           introVideo.pause();
           flashCenterIcon("pause");
+          unlockRevealInsideGesture();
         }
         return;
       }
@@ -1972,16 +2087,21 @@
         if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
         updateGridDisplay();
 
+        preloadRevealVideo(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`, false);
+        unlockRevealInsideGesture();
         if (introVideo.paused && !introVideo.ended) {
           introVideo.play().catch(() => {});
         }
-        preloadRevealVideo(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`);
-        unlockRevealInsideGesture();
       }
     });
 
-    function preloadRevealVideo(targetUrl) {
+    function preloadRevealVideo(targetUrl, isStandby = false) {
+      if (currentPreparedUrl === targetUrl) {
+        currentPreparedIsStandby = isStandby;
+        return;
+      }
       currentPreparedUrl = targetUrl;
+      currentPreparedIsStandby = isStandby;
       revealStarted = false;
 
       if (IN_APP_BROWSER) {
@@ -2007,8 +2127,19 @@
 
       revealVideo.muted = introVideo.muted;
       try { revealVideo.volume = 0; } catch (_) {}
+      revealVideo.preload = "auto";
       revealVideo.src = targetUrl;
       revealVideo.load();
+
+      const srcGuard = targetUrl;
+      revealVideo.addEventListener("loadeddata", () => {
+        if (currentPreparedUrl !== srcGuard || revealStarted || (state === "REVEALING" && activeSegment === "reveal")) return;
+        try {
+          if (revealVideo.paused && revealVideo.currentTime === 0) {
+            revealVideo.currentTime = 0.001;
+          }
+        } catch (_) {}
+      }, { once: true });
     }
 
     function switchRevealToSingleVideo(gen) {
@@ -2022,12 +2153,14 @@
 
       const hasFreeze = captureIntroFreezeFrame();
 
-      revealVideo.pause();
-      revealVideo.style.opacity = "0";
-      revealVideo.style.pointerEvents = "none";
-      if (revealVideo.getAttribute("src")) {
-        revealVideo.removeAttribute("src");
-        revealVideo.load();
+      if (!IN_APP_BROWSER) {
+        revealVideo.pause();
+        revealVideo.style.opacity = "0";
+        revealVideo.style.pointerEvents = "none";
+        if (revealVideo.getAttribute("src")) {
+          revealVideo.removeAttribute("src");
+          revealVideo.load();
+        }
       }
 
       introSwitchTime = introDurationCached || (Number.isFinite(introVideo.duration) && introVideo.duration > 0 ? introVideo.duration : (introVideo.currentTime || 0));
@@ -2041,12 +2174,14 @@
         if (revealed || token !== singleSrcToken || gen !== trickGen || state !== "REVEALING") return;
         revealed = true;
         if (hasFreeze) {
-          const dur = parseInt(optTransitionSpeed.value, 10) || 500;
-          if (optTransitionType.value === "flash") {
+          const type = optTransitionType.value;
+          const dur = type === "cut" ? 100 : (parseInt(optTransitionSpeed.value, 10) || 500);
+          if (type === "flash") {
             const halfDur = Math.round(dur * 0.45);
             flashOverlay.style.transition = `opacity ${halfDur}ms ease-out`;
             flashOverlay.style.opacity = "0.75";
             setTimeout(() => {
+              if (gen !== trickGen) return;
               flashOverlay.style.transition = `opacity ${dur - halfDur}ms ease-in`;
               flashOverlay.style.opacity = "0";
             }, halfDur);
@@ -2062,7 +2197,17 @@
 
       const onSinglePlaying = () => {
         if (token !== singleSrcToken || gen !== trickGen || state !== "REVEALING") return;
-        waitForVideoFrame(introVideo, revealSingleFrame);
+        let checkCount = 0;
+        const waitRendered = () => {
+          if (revealed || token !== singleSrcToken || gen !== trickGen || state !== "REVEALING") return;
+          if (introVideo.currentTime > 0.02 || checkCount >= 4) {
+            waitForVideoFrame(introVideo, revealSingleFrame);
+          } else {
+            checkCount++;
+            requestAnimationFrame(waitRendered);
+          }
+        };
+        requestAnimationFrame(waitRendered);
       };
       introVideo.addEventListener("playing", onSinglePlaying, { once: true });
 
@@ -2120,9 +2265,12 @@
     function startRevealAfterIntro() {
       if (revealStarted || state !== "REVEALING") return;
       revealStarted = true;
+      isStartRevealInFlight = true;
       const gen = trickGen;
+      const attemptToken = ++revealAttemptToken;
 
       if (IN_APP_BROWSER) {
+        isStartRevealInFlight = false;
         switchRevealToSingleVideo(gen);
         return;
       }
@@ -2136,8 +2284,9 @@
       };
 
       const finishTransition = () => {
-        if (transitioned || gen !== trickGen || state !== "REVEALING" || usingSingleVideoFallback) return;
+        if (transitioned || attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING" || usingSingleVideoFallback) return;
         transitioned = true;
+        isStartRevealInFlight = false;
         cleanupListeners();
         introSwitchTime = introDurationCached || (Number.isFinite(introVideo.duration) && introVideo.duration > 0 ? introVideo.duration : (introVideo.currentTime || 0));
         revealStartPct = INTRO_PROGRESS_MAX;
@@ -2148,61 +2297,69 @@
       };
 
       const onRevealPlaying = () => {
-        if (transitioned || gen !== trickGen || state !== "REVEALING") return;
+        if (transitioned || attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING") return;
         waitForVideoFrame(revealVideo, finishTransition);
       };
 
       const onRevealError = () => {
-        if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+        if (attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING" || transitioned) return;
+        isStartRevealInFlight = false;
         cleanupListeners();
         const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
         if (currentPreparedUrl !== jokerUrl) {
           apiStatusText.textContent = "影片載入失敗，已退回 Joker";
           apiStatusText.style.color = "#ff4e45";
           revealStarted = false;
-          preloadRevealVideo(jokerUrl);
+          preloadRevealVideo(jokerUrl, false);
           startRevealAfterIntro();
         }
       };
 
-      if (revealVideo.readyState >= 1) {
+      if (revealVideo.readyState >= 1 && revealVideo.currentTime > 0.05) {
         try { revealVideo.currentTime = 0; } catch (_) {}
       }
       revealVideo.muted = introVideo.muted;
-      try { revealVideo.volume = 0; } catch (_) {}
+      try { revealVideo.volume = optTransitionType.value === "cut" ? 1 : 0; } catch (_) {}
       revealVideo.style.opacity = "0.001";
 
       revealVideo.addEventListener("playing", onRevealPlaying, { once: true });
       revealVideo.addEventListener("error", onRevealError, { once: true });
 
       revealWatchdogTimer = setTimeout(() => {
-        if (transitioned || gen !== trickGen || state !== "REVEALING") return;
+        if (transitioned || attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING") return;
         if (revealVideo.readyState >= 2 && !revealVideo.paused) {
           finishTransition();
         } else {
+          isStartRevealInFlight = false;
           cleanupListeners();
           switchRevealToSingleVideo(gen);
         }
       }, 3000);
 
+      const introWasPlaying = !introVideo.paused && !introVideo.ended;
       const playPromise = revealVideo.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(() => {
-          if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+          if (attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING" || transitioned) return;
           if (!revealVideo.muted) {
             revealVideo.muted = true;
             introVideo.muted = true;
             muteBadge.style.display = "block";
             revealVideo.play().catch(() => {
-              if (gen !== trickGen || state !== "REVEALING" || transitioned) return;
+              if (attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING" || transitioned) return;
+              isStartRevealInFlight = false;
               cleanupListeners();
               switchRevealToSingleVideo(gen);
             });
           } else {
+            isStartRevealInFlight = false;
             cleanupListeners();
             switchRevealToSingleVideo(gen);
           }
         });
+      }
+      if (introWasPlaying && introVideo.paused && !introVideo.ended && !transitioned) {
+        introVideo.play().catch(() => {});
       }
     }
 
@@ -2230,7 +2387,7 @@
       e.stopPropagation();
       const nextMute = !introVideo.muted;
       introVideo.muted = nextMute;
-      revealVideo.muted = nextMute;
+      if (!IN_APP_BROWSER) revealVideo.muted = nextMute;
       muteBadge.style.display = nextMute ? "block" : "none";
       unlockRevealInsideGesture();
     });
@@ -2250,17 +2407,17 @@
       iabModal.style.display = "none";
       hidePersistentPlayPrompt();
       introVideo.muted = false;
-      revealVideo.muted = false;
+      if (!IN_APP_BROWSER) revealVideo.muted = false;
       muteBadge.style.display = "none";
+      unlockRevealInsideGesture();
       introVideo.play().catch(() => {
         introVideo.muted = true;
-        revealVideo.muted = true;
+        if (!IN_APP_BROWSER) revealVideo.muted = true;
         muteBadge.style.display = "block";
         introVideo.play().catch(() => {
           showPersistentPlayPrompt();
         });
       });
-      unlockRevealInsideGesture();
     });
 
     document.getElementById("btnOpenSettings").addEventListener("click", (e) => {
@@ -2339,6 +2496,10 @@
     });
     optJokerName.addEventListener("input", () => {
       localStorage.setItem("yt_joker", optJokerName.value);
+      if (currentPreparedIsStandby && state === "PLAYING_INTRO") {
+        currentPreparedUrl = "";
+        currentPreparedIsStandby = false;
+      }
     });
 
     document.getElementById("btnCloseSettings").addEventListener("click", () => {
