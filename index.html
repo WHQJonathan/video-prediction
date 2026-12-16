@@ -65,6 +65,17 @@
       will-change: opacity, transform, filter;
     }
 
+    video::-webkit-media-controls,
+    video::-webkit-media-controls-enclosure,
+    video::-webkit-media-controls-panel,
+    video::-webkit-media-controls-play-button,
+    video::-webkit-media-controls-start-playback-button {
+      display: none !important;
+      -webkit-appearance: none !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
     video.fit-contain {
       object-fit: contain;
     }
@@ -953,6 +964,7 @@
     let trickGen = 0;
     let revealStarted = false;
     let revealUnlocked = false;
+    let introCorsDisabled = false;
     let currentPreparedUrl = "";
     let currentPreparedIsStandby = false;
     let currentBlobUrl = "";
@@ -1014,7 +1026,7 @@
 
     function getTransitionLeadSeconds() {
       if (IN_APP_BROWSER) {
-        return currentBlobUrl ? 0.03 : 0;
+        return currentBlobUrl ? 0.06 : 0;
       }
       const type = optTransitionType.value;
       if (type === "cut") {
@@ -1465,8 +1477,8 @@
     function maybePreloadStandbyJoker() {
       if (state !== "PLAYING_INTRO" || currentPreparedUrl) return;
       if (optApiMode.checked && apiParsedCard) return;
-      const minTime = optApiMode.checked ? 2.0 : 1.2;
-      if (introVideo.readyState >= 4 && introVideo.currentTime >= minTime) {
+      const minTime = optApiMode.checked ? 1.5 : 0.8;
+      if (introVideo.readyState >= 3 && introVideo.currentTime >= minTime) {
         const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
         preloadRevealVideo(jokerUrl, true);
       }
@@ -1493,7 +1505,7 @@
             const lead = getTransitionLeadSeconds();
 
             if (!revealStarted && lead > 0 && introVideo.duration > 1 && introVideo.currentTime >= introVideo.duration - lead) {
-              const hasPreselected = (state === "REVEALING") || (state === "PLAYING_INTRO" && optApiMode.checked && apiParsedCard);
+              const hasPreselected = (state === "REVEALING") || (state === "PLAYING_INTRO" && optApiMode.checked);
               if (hasPreselected) {
                 triggerEndOfIntroReveal();
               }
@@ -1792,7 +1804,20 @@
 
     progressContainer.addEventListener("click", (e) => e.stopPropagation());
 
+    introVideo.addEventListener("error", () => {
+      if (!introCorsDisabled && state === "PLAYING_INTRO" && introVideo.hasAttribute("crossorigin")) {
+        introCorsDisabled = true;
+        introVideo.removeAttribute("crossorigin");
+        introVideo.src = INTRO_VIDEO_URL;
+        introVideo.load();
+        introVideo.play().catch(() => showPersistentPlayPrompt());
+      }
+    });
+
     async function startIntroAutoplay() {
+      if (!introCorsDisabled) {
+        introVideo.setAttribute("crossorigin", "anonymous");
+      }
       introVideo.src = INTRO_VIDEO_URL;
       introVideo.loop = false;
       introVideo.muted = false;
@@ -1984,6 +2009,9 @@
 
       introVideo.style.opacity = "1";
       introVideo.style.pointerEvents = "auto";
+      if (!introCorsDisabled) {
+        introVideo.setAttribute("crossorigin", "anonymous");
+      }
       if (introVideo.getAttribute("src") !== INTRO_VIDEO_URL) {
         introVideo.src = INTRO_VIDEO_URL;
         introVideo.load();
@@ -2173,41 +2201,36 @@
       const revealSingleFrame = () => {
         if (revealed || token !== singleSrcToken || gen !== trickGen || state !== "REVEALING") return;
         revealed = true;
-        if (hasFreeze) {
-          const type = optTransitionType.value;
-          const dur = type === "cut" ? 100 : (parseInt(optTransitionSpeed.value, 10) || 500);
-          if (type === "flash") {
-            const halfDur = Math.round(dur * 0.45);
-            flashOverlay.style.transition = `opacity ${halfDur}ms ease-out`;
-            flashOverlay.style.opacity = "0.75";
-            setTimeout(() => {
-              if (gen !== trickGen) return;
-              flashOverlay.style.transition = `opacity ${dur - halfDur}ms ease-in`;
-              flashOverlay.style.opacity = "0";
-            }, halfDur);
-          }
-          freezeCanvas.style.transition = `opacity ${dur}ms ease`;
-          void freezeCanvas.offsetWidth;
-          freezeCanvas.style.opacity = "0";
-          freezeFadeTimer = setTimeout(() => {
-            if (gen === trickGen) hideFreezeCanvas();
-          }, dur + 40);
+        if (!hasFreeze) return;
+
+        const type = optTransitionType.value;
+        if (type === "cut") {
+          hideFreezeCanvas();
+          return;
         }
+
+        const dur = Math.min(160, parseInt(optTransitionSpeed.value, 10) || 160);
+        if (type === "flash") {
+          const halfDur = Math.round(dur * 0.45);
+          flashOverlay.style.transition = `opacity ${halfDur}ms ease-out`;
+          flashOverlay.style.opacity = "0.75";
+          setTimeout(() => {
+            if (gen !== trickGen) return;
+            flashOverlay.style.transition = `opacity ${dur - halfDur}ms ease-in`;
+            flashOverlay.style.opacity = "0";
+          }, halfDur);
+        }
+        freezeCanvas.style.transition = `opacity ${dur}ms ease`;
+        void freezeCanvas.offsetWidth;
+        freezeCanvas.style.opacity = "0";
+        freezeFadeTimer = setTimeout(() => {
+          if (gen === trickGen) hideFreezeCanvas();
+        }, dur + 20);
       };
 
       const onSinglePlaying = () => {
         if (token !== singleSrcToken || gen !== trickGen || state !== "REVEALING") return;
-        let checkCount = 0;
-        const waitRendered = () => {
-          if (revealed || token !== singleSrcToken || gen !== trickGen || state !== "REVEALING") return;
-          if (introVideo.currentTime > 0.02 || checkCount >= 4) {
-            waitForVideoFrame(introVideo, revealSingleFrame);
-          } else {
-            checkCount++;
-            requestAnimationFrame(waitRendered);
-          }
-        };
-        requestAnimationFrame(waitRendered);
+        waitForVideoFrame(introVideo, revealSingleFrame);
       };
       introVideo.addEventListener("playing", onSinglePlaying, { once: true });
 
