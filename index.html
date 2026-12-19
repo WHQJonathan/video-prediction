@@ -55,12 +55,22 @@
       background: #000;
     }
 
+    #videoZoomWrap {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform-origin: 50% 15%;
+      will-change: transform;
+    }
+
     video {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
+      object-position: 50% 50%;
       background: #000;
       will-change: opacity, transform, filter;
     }
@@ -108,8 +118,8 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 96px;
-      background: linear-gradient(to bottom, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0) 100%);
+      height: 88px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.36) 0%, rgba(0,0,0,0) 100%);
       z-index: 4;
       pointer-events: none;
     }
@@ -119,8 +129,8 @@
       bottom: 0;
       left: 0;
       right: 0;
-      height: 135px;
-      background: linear-gradient(to top, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.16) 55%, rgba(0,0,0,0) 100%);
+      height: 90px;
+      background: linear-gradient(to top, rgba(0,0,0,0.26) 0%, rgba(0,0,0,0.08) 55%, rgba(0,0,0,0) 100%);
       z-index: 4;
       pointer-events: none;
     }
@@ -196,7 +206,7 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 13px;
+      gap: 12px;
       pointer-events: none;
     }
 
@@ -286,7 +296,7 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(30, 30, 30, 0.65);
+      background: rgba(30, 30, 30, 0.58);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       padding: 5px 11px;
@@ -301,10 +311,10 @@
 
     .shorts-progress-touch {
       position: absolute;
-      bottom: 50px;
+      bottom: 44px;
       left: 0;
       right: 0;
-      height: 30px;
+      height: 28px;
       z-index: 72;
       display: flex;
       align-items: flex-end;
@@ -350,7 +360,7 @@
     }
 
     .shorts-bottom-nav {
-      padding: 4px 12px max(6px, env(safe-area-inset-bottom, 6px)) 12px;
+      padding: 3px 12px max(4px, env(safe-area-inset-bottom, 4px)) 12px;
       background: #000000;
       display: flex;
       align-items: center;
@@ -362,7 +372,7 @@
     .nav-pill-bg {
       background: var(--yt-pill-nav);
       border-radius: 20px;
-      height: 36px;
+      height: 34px;
       width: 100%;
       display: flex;
       align-items: center;
@@ -387,17 +397,13 @@
       bottom: 0;
       left: 0;
       right: 0;
-      background: linear-gradient(to top, rgba(0,0,0,0.38), transparent);
-      padding: 4px 12px max(6px, env(safe-area-inset-bottom, 6px)) 12px;
+      background: transparent;
+      padding: 2px 12px max(4px, env(safe-area-inset-bottom, 4px)) 12px;
     }
     .shorts-app.nav-floating .nav-pill-bg {
-      background: rgba(33, 33, 33, 0.65);
+      background: rgba(28, 28, 28, 0.56);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
-    }
-    .shorts-app.nav-floating .shorts-bottom-info,
-    .shorts-app.nav-floating .shorts-right-actions {
-      bottom: calc(52px + env(safe-area-inset-bottom, 0px));
     }
 
     .shorts-app.nav-hidden .shorts-bottom-nav {
@@ -405,10 +411,6 @@
     }
     .shorts-app.nav-hidden .shorts-progress-touch {
       bottom: 0;
-    }
-    .shorts-app.nav-hidden .shorts-bottom-info,
-    .shorts-app.nav-hidden .shorts-right-actions {
-      bottom: max(14px, env(safe-area-inset-bottom, 14px));
     }
 
     #centerFeedback {
@@ -660,15 +662,17 @@
 
   <div class="shorts-app nav-floating" id="shortsApp">
     <div class="shorts-stage" id="shortsStage">
-      <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
-      <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
-      <canvas id="freezeCanvas"></canvas>
-      <div id="flashOverlay"></div>
+      <div id="videoZoomWrap">
+        <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
+        <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
+        <canvas id="freezeCanvas"></canvas>
+        <div id="flashOverlay"></div>
+      </div>
 
       <div class="gradient-top"></div>
       <div class="gradient-bottom"></div>
 
-      <div class="shorts-right-actions">
+      <div class="shorts-right-actions" id="shortsRightActions">
         <div class="action-item">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
           <span>6.6 萬</span>
@@ -692,7 +696,7 @@
         <div class="sound-square" id="dispBadge">cw</div>
       </div>
 
-      <div class="shorts-bottom-info">
+      <div class="shorts-bottom-info" id="shortsBottomInfo">
         <div class="channel-row">
           <div class="channel-avatar" id="dispAvatar">cw</div>
           <span class="channel-handle" id="dispHandle">@thecw</span>
@@ -819,8 +823,17 @@
         <span>底部導覽列樣式</span>
         <select id="optNavMode">
           <option value="floating" selected>懸浮透明 (影片滿版到底)</option>
-          <option value="compact">貼底緊湊 (黑底極窄)</option>
           <option value="hidden">隱藏底欄 (純影片)</option>
+          <option value="compact">貼底緊湊 (黑底極窄)</option>
+        </select>
+      </div>
+      <div class="setting-item">
+        <span>底部填滿放大</span>
+        <select id="optVideoZoom">
+          <option value="1">原始比例 (1.0x)</option>
+          <option value="1.12">微放大補滿 (1.12x)</option>
+          <option value="1.18" selected>標準去黑邊 (1.18x)</option>
+          <option value="1.28">強力去黑邊 (1.28x)</option>
         </select>
       </div>
       <div class="setting-item">
@@ -867,7 +880,7 @@
       <div class="setting-item">
         <span>影片比例模式</span>
         <select id="optVideoFit">
-          <option value="cover">滿版填滿 Shorts (Cover)</option>
+          <option value="cover" selected>滿版填滿 Shorts (Cover)</option>
           <option value="contain">完整顯示不裁切 (Contain)</option>
         </select>
       </div>
@@ -901,7 +914,10 @@
 
     const shortsApp = document.getElementById("shortsApp");
     const shortsStage = document.getElementById("shortsStage");
+    const videoZoomWrap = document.getElementById("videoZoomWrap");
     const bottomNav = document.getElementById("bottomNav");
+    const shortsBottomInfo = document.getElementById("shortsBottomInfo");
+    const shortsRightActions = document.getElementById("shortsRightActions");
     const introVideo = document.getElementById("introVideo");
     const revealVideo = document.getElementById("revealVideo");
     const freezeCanvas = document.getElementById("freezeCanvas");
@@ -933,6 +949,7 @@
     const optIabPrompt = document.getElementById("optIabPrompt");
     const optPractice = document.getElementById("optPractice");
     const optNavMode = document.getElementById("optNavMode");
+    const optVideoZoom = document.getElementById("optVideoZoom");
     const optTransitionType = document.getElementById("optTransitionType");
     const optTransitionSpeed = document.getElementById("optTransitionSpeed");
     const optSuitLayout = document.getElementById("optSuitLayout");
@@ -1004,8 +1021,10 @@
     if (localStorage.getItem("yt_joker")) optJokerName.value = localStorage.getItem("yt_joker");
     if (localStorage.getItem("yt_trans_type")) optTransitionType.value = localStorage.getItem("yt_trans_type");
     if (localStorage.getItem("yt_trans_speed")) optTransitionSpeed.value = localStorage.getItem("yt_trans_speed");
-    if (localStorage.getItem("yt_nav_mode")) optNavMode.value = localStorage.getItem("yt_nav_mode");
+    if (localStorage.getItem("yt_nav_mode_v2")) optNavMode.value = localStorage.getItem("yt_nav_mode_v2");
+    if (localStorage.getItem("yt_video_zoom")) optVideoZoom.value = localStorage.getItem("yt_video_zoom");
     applyFakeMetadata();
+    applyVideoFill();
     applyNavMode();
 
     function isInAppBrowser() {
@@ -1014,6 +1033,14 @@
     }
 
     const IN_APP_BROWSER = isInAppBrowser();
+
+    function applyVideoFill() {
+      const isContain = optVideoFit.value === "contain";
+      introVideo.classList.toggle("fit-contain", isContain);
+      revealVideo.classList.toggle("fit-contain", isContain);
+      const z = isContain ? 1 : (parseFloat(optVideoZoom.value) || 1);
+      videoZoomWrap.style.transform = z === 1 ? "" : `scale(${z})`;
+    }
 
     function hideRevealElementSafely() {
       revealVideo.style.transition = "none";
@@ -1312,9 +1339,18 @@
     function syncProgressBarPosition() {
       if (optNavMode.value === "hidden") {
         progressContainer.style.bottom = "0px";
-      } else {
-        const navH = bottomNav.getBoundingClientRect().height || 48;
+        shortsBottomInfo.style.bottom = "max(14px, env(safe-area-inset-bottom, 14px))";
+        shortsRightActions.style.bottom = "max(14px, env(safe-area-inset-bottom, 14px))";
+      } else if (optNavMode.value === "floating") {
+        const navH = bottomNav.getBoundingClientRect().height || 42;
         progressContainer.style.bottom = navH + "px";
+        shortsBottomInfo.style.bottom = (navH + 10) + "px";
+        shortsRightActions.style.bottom = (navH + 10) + "px";
+      } else {
+        const navH = bottomNav.getBoundingClientRect().height || 42;
+        progressContainer.style.bottom = navH + "px";
+        shortsBottomInfo.style.bottom = "12px";
+        shortsRightActions.style.bottom = "12px";
       }
     }
 
@@ -1916,7 +1952,7 @@
         return;
       }
 
-      const tenH = optNavMode.value === "hidden" ? 52 : Math.max(46, bottomNav.getBoundingClientRect().height);
+      const tenH = optNavMode.value === "hidden" ? 52 : Math.max(44, bottomNav.getBoundingClientRect().height);
       gridTenBar.style.height = tenH + "px";
       magicTouchLayer.style.display = "flex";
 
@@ -2314,12 +2350,16 @@
           hideRevealElementSafely();
           switchRevealToSingleVideo(gen);
         }
-      }, IN_APP_BROWSER ? 1600 : 2800);
+      }, IN_APP_BROWSER ? 1100 : 2500);
 
       const introWasPlaying = !introVideo.paused && !introVideo.ended;
       const playPromise = revealVideo.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => {
+      if (playPromise && typeof playPromise.then === "function") {
+        playPromise.then(() => {
+          if (!transitioned && attemptToken === revealAttemptToken && introWasPlaying && introVideo.paused && !introVideo.ended) {
+            introVideo.play().catch(() => {});
+          }
+        }).catch(() => {
           if (attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING" || transitioned) return;
           isStartRevealInFlight = false;
           cleanupListeners();
@@ -2442,18 +2482,18 @@
     });
 
     optNavMode.addEventListener("change", () => {
-      localStorage.setItem("yt_nav_mode", optNavMode.value);
+      localStorage.setItem("yt_nav_mode_v2", optNavMode.value);
       applyNavMode();
+    });
+    optVideoZoom.addEventListener("change", () => {
+      localStorage.setItem("yt_video_zoom", optVideoZoom.value);
+      applyVideoFill();
     });
     optTransitionType.addEventListener("change", () => localStorage.setItem("yt_trans_type", optTransitionType.value));
     optTransitionSpeed.addEventListener("change", () => localStorage.setItem("yt_trans_speed", optTransitionSpeed.value));
     optSuitLayout.addEventListener("change", updateGridDisplay);
     optEnableTen.addEventListener("change", updateGridDisplay);
-    optVideoFit.addEventListener("change", () => {
-      const isContain = optVideoFit.value === "contain";
-      introVideo.classList.toggle("fit-contain", isContain);
-      revealVideo.classList.toggle("fit-contain", isContain);
-    });
+    optVideoFit.addEventListener("change", applyVideoFill);
 
     optHandle.addEventListener("input", () => {
       localStorage.setItem("yt_handle", optHandle.value);
