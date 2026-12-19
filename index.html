@@ -957,6 +957,7 @@
     let isStartRevealInFlight = false;
     let replayPending = false;
     let revealAttemptToken = 0;
+    let preloadToken = 0;
     let transitionCleanupTimer = null;
     let flashHalfTimer = null;
     let volFadeTimer = null;
@@ -965,6 +966,8 @@
     let revealStarted = false;
     let revealUnlocked = false;
     let introCorsDisabled = false;
+    let introAltTried = false;
+    let activeIntroUrl = INTRO_VIDEO_URL;
     let currentPreparedUrl = "";
     let currentPreparedIsStandby = false;
     let currentBlobUrl = "";
@@ -978,6 +981,10 @@
     let introNeedsTap = false;
     let revealWatchdogTimer = null;
     let freezeFadeTimer = null;
+
+    // 快取已驗證存在的真實副檔名 (.mp4 或 .MP4)
+    const resolvedUrlCache = new Map();
+    const attemptedRevealUrls = new Set();
 
     let apiPollTimer = null;
     let apiParsedCard = null;
@@ -1019,6 +1026,31 @@
     }
 
     const IN_APP_BROWSER = isInAppBrowser();
+
+    function normalizeVideoFilename(name, fallbackName = "JOKER.mp4") {
+      const cleaned = String(name || "").trim() || fallbackName;
+      if (/\.mp4$/i.test(cleaned)) return cleaned;
+      return cleaned + ".mp4";
+    }
+
+    function getAlternateExtUrl(url) {
+      if (!url || url.startsWith("blob:")) return "";
+      if (/\.mp4$/.test(url)) return url.slice(0, -4) + ".MP4";
+      if (/\.MP4$/.test(url)) return url.slice(0, -4) + ".mp4";
+      return "";
+    }
+
+    function resolveCachedUrl(url) {
+      if (!url) return "";
+      if (resolvedUrlCache.has(url)) return resolvedUrlCache.get(url);
+      const alt = getAlternateExtUrl(url);
+      if (alt && resolvedUrlCache.has(alt)) return resolvedUrlCache.get(alt);
+      return url;
+    }
+
+    function getJokerUrl() {
+      return resolveCachedUrl(BASE_URL + normalizeVideoFilename(optJokerName.value, "JOKER.mp4"));
+    }
 
     function getTransitionLeadSeconds() {
       const type = optTransitionType.value;
@@ -1171,18 +1203,17 @@
 
     function getTargetUrlForParsedCard(parsed) {
       if (!parsed || parsed.isJoker) {
-        const jokerFile = optJokerName.value.trim() || "JOKER.mp4";
-        return BASE_URL + jokerFile;
+        return getJokerUrl();
       }
-      return `${BASE_URL}${parsed.rank}${parsed.suit}.mp4`;
+      return resolveCachedUrl(`${BASE_URL}${parsed.rank}${parsed.suit}.mp4`);
     }
 
     function getBestKnownRevealUrl() {
-      if (currentPreparedUrl) return currentPreparedUrl;
+      if (currentPreparedUrl) return resolveCachedUrl(currentPreparedUrl);
       if (optApiMode.checked && apiParsedCard) {
         return getTargetUrlForParsedCard(apiParsedCard);
       }
-      return BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
+      return getJokerUrl();
     }
 
     async function fetchApiCard(forceShowStatus = false) {
@@ -1262,8 +1293,7 @@
           if (currentBlobUrl) {
             revealVideo.src = currentBlobUrl;
           } else {
-            // 先用主影片快取做元素解鎖，避免在 Blob 下載完成前額外佔用頻寬
-            revealVideo.src = INTRO_VIDEO_URL;
+            revealVideo.src = activeIntroUrl;
           }
         } else {
           const standbyUrl = getBestKnownRevealUrl();
@@ -1497,8 +1527,7 @@
       if (optApiMode.checked && apiParsedCard) return;
       const minTime = optApiMode.checked ? 1.0 : 0.6;
       if (introVideo.readyState >= 3 && introVideo.currentTime >= minTime) {
-        const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
-        preloadRevealVideo(jokerUrl, true);
+        preloadRevealVideo(getJokerUrl(), true);
       }
     }
 
@@ -1591,9 +1620,11 @@
       pendingSingleSeekRatio = seekRatio;
       hideFreezeCanvas();
 
-      const targetSrc = seg === "intro"
-        ? INTRO_VIDEO_URL
-        : (currentBlobUrl || currentPreparedUrl);
+      const baseTarget = seg === "intro"
+        ? activeIntroUrl
+        : (currentBlobUrl || resolveCachedUrl(currentPreparedUrl));
+
+      const triedAlt = new Set([baseTarget]);
 
       const onMeta = () => {
         if (token !== singleSrcToken || gen !== trickGen) return;
@@ -1621,7 +1652,23 @@
         if (token !== singleSrcToken || gen !== trickGen) return;
         if (seg === "reveal" && currentBlobUrl && introVideo.src === currentBlobUrl) {
           revokeCurrentBlob();
-          introVideo.src = currentPreparedUrl;
+          const fallbackUrl = resolveCachedUrl(currentPreparedUrl);
+          triedAlt.add(fallbackUrl);
+          introVideo.src = fallbackUrl;
+          introVideo.load();
+          introVideo.addEventListener("error", onErr, { once: true });
+          return;
+        }
+        const alt = getAlternateExtUrl(introVideo.src);
+        if (alt && !triedAlt.has(alt)) {
+          triedAlt.add(alt);
+          if (seg === "reveal") {
+            resolvedUrlCache.set(currentPreparedUrl, alt);
+            currentPreparedUrl = alt;
+          } else {
+            activeIntroUrl = alt;
+          }
+          introVideo.src = alt;
           introVideo.load();
           introVideo.addEventListener("error", onErr, { once: true });
         }
@@ -1633,7 +1680,7 @@
       introVideo.style.zIndex = "2";
       introVideo.style.opacity = "1";
       introVideo.style.pointerEvents = "auto";
-      introVideo.src = targetSrc;
+      introVideo.src = baseTarget;
       introVideo.load();
     }
 
@@ -1830,12 +1877,24 @@
     progressContainer.addEventListener("click", (e) => e.stopPropagation());
 
     introVideo.addEventListener("error", () => {
-      if (!introCorsDisabled && state === "PLAYING_INTRO" && introVideo.hasAttribute("crossorigin")) {
+      if (state !== "PLAYING_INTRO" && !(state === "REVEALING" && activeSegment === "intro" && !usingSingleVideoFallback)) return;
+      if (!introCorsDisabled && introVideo.hasAttribute("crossorigin")) {
         introCorsDisabled = true;
         introVideo.removeAttribute("crossorigin");
-        introVideo.src = INTRO_VIDEO_URL;
+        introVideo.src = activeIntroUrl;
         introVideo.load();
         introVideo.play().catch(() => showPersistentPlayPrompt());
+        return;
+      }
+      if (!introAltTried) {
+        const altIntro = getAlternateExtUrl(activeIntroUrl);
+        if (altIntro) {
+          introAltTried = true;
+          activeIntroUrl = altIntro;
+          introVideo.src = activeIntroUrl;
+          introVideo.load();
+          introVideo.play().catch(() => showPersistentPlayPrompt());
+        }
       }
     });
 
@@ -1843,7 +1902,7 @@
       if (!introCorsDisabled) {
         introVideo.setAttribute("crossorigin", "anonymous");
       }
-      introVideo.src = INTRO_VIDEO_URL;
+      introVideo.src = activeIntroUrl;
       introVideo.loop = false;
       introVideo.muted = false;
       hidePersistentPlayPrompt();
@@ -1883,9 +1942,9 @@
 
         const targetUrl = (optApiMode.checked && apiParsedCard)
           ? getTargetUrlForParsedCard(apiParsedCard)
-          : BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
+          : getJokerUrl();
 
-        if (currentPreparedUrl !== targetUrl) {
+        if (resolveCachedUrl(targetUrl) !== currentPreparedUrl) {
           preloadRevealVideo(targetUrl, false);
         }
         startRevealAfterIntro();
@@ -1999,7 +2058,9 @@
     function resetTrickState() {
       trickGen++;
       singleSrcToken++;
+      preloadToken++;
       revealAttemptToken++;
+      attemptedRevealUrls.clear();
       clearVideoEffects();
       hideFreezeCanvas();
       revokeCurrentBlob();
@@ -2032,8 +2093,8 @@
       if (!introCorsDisabled) {
         introVideo.setAttribute("crossorigin", "anonymous");
       }
-      if (introVideo.getAttribute("src") !== INTRO_VIDEO_URL) {
-        introVideo.src = INTRO_VIDEO_URL;
+      if (introVideo.getAttribute("src") !== activeIntroUrl) {
+        introVideo.src = activeIntroUrl;
         introVideo.load();
       } else {
         introVideo.currentTime = 0;
@@ -2135,7 +2196,7 @@
         if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
         updateGridDisplay();
 
-        preloadRevealVideo(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`, false);
+        preloadRevealVideo(resolveCachedUrl(`${BASE_URL}${selectedRank}${selectedSuit}.mp4`), false);
         unlockRevealInsideGesture();
         if (introVideo.paused && !introVideo.ended) {
           introVideo.play().catch(() => {});
@@ -2143,7 +2204,8 @@
       }
     });
 
-    function preloadRevealVideo(targetUrl, isStandby = false) {
+    function preloadRevealVideo(rawUrl, isStandby = false) {
+      const targetUrl = resolveCachedUrl(rawUrl);
       if (currentPreparedUrl === targetUrl) {
         currentPreparedIsStandby = isStandby;
         return;
@@ -2152,18 +2214,36 @@
       currentPreparedIsStandby = isStandby;
       revealStarted = false;
 
+      preloadToken++;
+      const pToken = preloadToken;
+      const gen = trickGen;
+
       if (IN_APP_BROWSER) {
         if (blobFetchForUrl === targetUrl) return;
         revokeCurrentBlob();
         blobFetchForUrl = targetUrl;
-        const gen = trickGen;
-        fetch(targetUrl, { mode: "cors" })
-          .then((res) => {
-            if (!res.ok) throw new Error("HTTP " + res.status);
-            return res.blob();
-          })
-          .then((blob) => {
-            if (gen !== trickGen || currentPreparedUrl !== targetUrl) return;
+
+        const fetchWithExtFallback = async (urlToTry) => {
+          const res = await fetch(urlToTry, { mode: "cors" });
+          if (res.ok) return { url: urlToTry, blob: await res.blob() };
+          const alt = getAlternateExtUrl(urlToTry);
+          if (alt) {
+            const res2 = await fetch(alt, { mode: "cors" });
+            if (res2.ok) return { url: alt, blob: await res2.blob() };
+          }
+          throw new Error("HTTP " + res.status);
+        };
+
+        fetchWithExtFallback(targetUrl)
+          .then(({ url: finalUrl, blob }) => {
+            if (gen !== trickGen || pToken !== preloadToken) return;
+            if (finalUrl !== rawUrl) {
+              resolvedUrlCache.set(rawUrl, finalUrl);
+            }
+            if (finalUrl !== targetUrl) {
+              currentPreparedUrl = finalUrl;
+              blobFetchForUrl = finalUrl;
+            }
             const mp4Blob = blob.type && blob.type.includes("video")
               ? blob
               : new Blob([blob], { type: "video/mp4" });
@@ -2181,22 +2261,39 @@
         return;
       }
 
-      revealVideo.style.zIndex = "1";
-      revealVideo.style.opacity = "0";
-      revealVideo.muted = true;
-      revealVideo.preload = "auto";
-      revealVideo.src = targetUrl;
-      revealVideo.load();
+      const triedPreload = new Set([targetUrl]);
 
-      const srcGuard = targetUrl;
-      revealVideo.addEventListener("loadeddata", () => {
-        if (currentPreparedUrl !== srcGuard || revealStarted || (state === "REVEALING" && activeSegment === "reveal")) return;
+      const onPreloadLoaded = () => {
+        if (pToken !== preloadToken || gen !== trickGen) return;
+        resolvedUrlCache.set(rawUrl, currentPreparedUrl);
+        if (revealStarted || (state === "REVEALING" && activeSegment === "reveal")) return;
         try {
           if (revealVideo.paused && revealVideo.currentTime === 0) {
             revealVideo.currentTime = 0.001;
           }
         } catch (_) {}
-      }, { once: true });
+      };
+
+      const onPreloadError = () => {
+        if (pToken !== preloadToken || gen !== trickGen || revealStarted || isStartRevealInFlight) return;
+        const alt = getAlternateExtUrl(currentPreparedUrl);
+        if (alt && !triedPreload.has(alt)) {
+          triedPreload.add(alt);
+          currentPreparedUrl = alt;
+          revealVideo.src = alt;
+          revealVideo.load();
+          revealVideo.addEventListener("error", onPreloadError, { once: true });
+        }
+      };
+
+      revealVideo.style.zIndex = "1";
+      revealVideo.style.opacity = "0";
+      revealVideo.muted = true;
+      revealVideo.preload = "auto";
+      revealVideo.addEventListener("loadeddata", onPreloadLoaded, { once: true });
+      revealVideo.addEventListener("error", onPreloadError, { once: true });
+      revealVideo.src = targetUrl;
+      revealVideo.load();
     }
 
     function switchRevealToSingleVideo(gen) {
@@ -2262,6 +2359,8 @@
       };
       introVideo.addEventListener("playing", onSinglePlaying, { once: true });
 
+      currentPreparedUrl = resolveCachedUrl(currentPreparedUrl);
+      const triedSingle = new Set([currentPreparedUrl]);
       const activeSrc = currentBlobUrl || currentPreparedUrl;
       introVideo.style.zIndex = "2";
       introVideo.style.opacity = "1";
@@ -2299,11 +2398,24 @@
           tryPlaySingle();
           return;
         }
-        const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
-        if (currentPreparedUrl !== jokerUrl) {
+        const alt = getAlternateExtUrl(currentPreparedUrl);
+        if (alt && !triedSingle.has(alt)) {
+          triedSingle.add(alt);
+          resolvedUrlCache.set(currentPreparedUrl, alt);
+          currentPreparedUrl = alt;
+          introVideo.src = alt;
+          introVideo.load();
+          introVideo.addEventListener("error", onErrorFallback, { once: true });
+          tryPlaySingle();
+          return;
+        }
+        const jokerUrl = getJokerUrl();
+        if (!triedSingle.has(jokerUrl)) {
+          triedSingle.add(jokerUrl);
           currentPreparedUrl = jokerUrl;
           introVideo.src = jokerUrl;
           introVideo.load();
+          introVideo.addEventListener("error", onErrorFallback, { once: true });
           tryPlaySingle();
         } else {
           revealSingleFrame();
@@ -2320,6 +2432,10 @@
       isStartRevealInFlight = true;
       const gen = trickGen;
       const attemptToken = ++revealAttemptToken;
+
+      if (currentPreparedUrl) {
+        attemptedRevealUrls.add(currentPreparedUrl);
+      }
 
       if (IN_APP_BROWSER && !currentBlobUrl) {
         isStartRevealInFlight = false;
@@ -2352,7 +2468,6 @@
         isStartRevealInFlight = false;
         cleanupListeners();
 
-        // 若為直切或內建瀏覽器，先暫停第一支釋放音訊通道，再解除第二支靜音
         if (optTransitionType.value === "cut" || IN_APP_BROWSER) {
           introVideo.pause();
         }
@@ -2389,12 +2504,25 @@
         if (attemptToken !== revealAttemptToken || gen !== trickGen || state !== "REVEALING" || transitioned) return;
         isStartRevealInFlight = false;
         cleanupListeners();
+
         if (IN_APP_BROWSER) {
           switchRevealToSingleVideo(gen);
           return;
         }
-        const jokerUrl = BASE_URL + (optJokerName.value.trim() || "JOKER.mp4");
-        if (currentPreparedUrl !== jokerUrl) {
+
+        const altUrl = getAlternateExtUrl(currentPreparedUrl);
+        if (altUrl && !attemptedRevealUrls.has(altUrl)) {
+          attemptedRevealUrls.add(altUrl);
+          resolvedUrlCache.set(currentPreparedUrl, altUrl);
+          revealStarted = false;
+          preloadRevealVideo(altUrl, currentPreparedIsStandby);
+          startRevealAfterIntro();
+          return;
+        }
+
+        const jokerUrl = getJokerUrl();
+        if (!attemptedRevealUrls.has(jokerUrl)) {
+          attemptedRevealUrls.add(jokerUrl);
           apiStatusText.textContent = "影片載入失敗，已退回 Joker";
           apiStatusText.style.color = "#ff4e45";
           revealStarted = false;
@@ -2407,7 +2535,6 @@
         try { revealVideo.currentTime = 0; } catch (_) {}
       }
 
-      // 在底層先以靜音預跑解碼，避免搶佔第一支的音訊焦點造成暫停或跳出原生播放器
       revealVideo.muted = true;
       try { revealVideo.volume = 0; } catch (_) {}
       revealVideo.style.zIndex = "1";
