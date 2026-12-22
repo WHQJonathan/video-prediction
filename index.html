@@ -1,18 +1,16 @@
-已經把 **OpenAI 語音辨識** 加入後台並設為預設語音引擎，同時在 Code Review 中抓出並修正了兩個會直接拉低辨識率的問題：
+從截圖看得很清楚，這兩個問題的原因與修正方式如下：
 
-### 為什麼之前辨識率低？（Code Review 修正重點）
-1. **中文數字與俗稱沒被解析（關鍵 Bug）**：
-   - 原本的 `parseCardValue()` 會把中文拆開並過濾非英數字，且不認得 `一～十`、`老K`、`勾`、`皮蛋`、`艾斯` 以及簡體字（`红心 / 方块`）。所以即使模型正確聽出「**紅心三**」或「**黑桃老K**」，程式也判定失敗。
-   - **已修正**：完整補齊繁/簡體花色、中文數字（`一~十 / 幺 / 兩`）與俗稱（`尖 / 艾斯 / 勾 / 圈 / 皮蛋 / 老K`）的解析，並可在測試欄直接看到原音轉錄文字。
-2. **iOS Safari 錄音分段相容性**：
-   - 原本 `recorder.start(250)` 每 250ms 切片，在 iPhone Safari（`audio/mp4`）重組時偶爾會讓音訊標頭不完整。
-   - **已修正**：改用 `recorder.start()` 一次產出完整單一音訊檔，並依容器對應正確副檔名（`.mp4` / `.webm` / `.ogg`）上傳給 OpenAI `/v1/audio/transcriptions`（預設最新 `gpt-transcribe`，也可選 `gpt-4o-transcribe`、`whisper-1`）。
+### 1. 一開始影片畫面有問題（截圖中兩個異常）
+- **進度條壓到下方導覽列圖示**：截圖最下面可以看到紅色進度線直接切過「首頁 / Shorts / + / 頭像」膠囊中間。原因是之前用 JS 算絕對定位高度時，遇上 iPhone 底部安全區（`env(safe-area-inset-bottom)`）導致錯位。
+  - **已修正**：改用純 CSS Flexbox 把進度條與底部導覽列放進同一個 `#bottomDock` 容器上下排列，**結構上完全不可能重疊**，同時修正下方文字欄高度。
+- **開頭畫面被過度放大裁切**：上版把放大倍率預設成 `1.18x`，導致開頭影片左右兩側的手部被裁掉太多。
+  - **已修正**：已把「底部填滿放大」預設改回 **`1.0x`（原始比例）**（並更新儲存鍵 `yt_video_zoom_v2`），恢復正常構圖；若需要微裁邊可在後台自行調 `1.08x / 1.15x`。
 
-### 後台設定位置
-打開右上角 `•••` 即可在 **`🎤 語音辨識設定`** 中看到：
-- **語音引擎**：可切換 **`OpenAI (推薦)`** 或 **`Gemini`**
-- **OpenAI API Key (`sk-...`)**、**OpenAI 模型**（預設 `gpt-transcribe`）、**辨識語言**（預設中文優先，支援中英夾雜如「紅心Q」）
-- 可直接按 **「測試語音」** 試講一張牌，並按 **「改用此模式」** 啟用語音模式。
+### 2. 開啟語音功能會一直跳出訊息框
+- **原因**：iOS Safari / PWA / 內建瀏覽器在每次呼叫 `track.stop()` 釋放麥克風後，下一次重新 `getUserMedia()` 就會**再次跳出系統「想要取用您的麥克風」彈窗**；另外原本在後台切換到語音模式或進場 `auto_vad` 時也會主動觸發 `getUserMedia()` 導致跳窗。
+- **已修正**：
+  1. **保留並重複使用已授權的麥克風連線 (`persistentMicStream`)**：錄音結束時只將音軌設為靜音休眠（`track.enabled = false`），不銷毀連線；之後按暫停收音、重置魔術或再次測試都會**直接沿用同一個授權**，表演過程中**不會再重複跳出詢問框**（切離語音模式時才會真正釋放）。
+  2. **不主動搶先彈窗**：在後台切換模式或開啟網頁時，若瀏覽器尚未授權麥克風，不會自動跳出權限視窗干擾；你只要在後台先按一次「**測試語音**」完成授權，上台表演就不會再看到訊息框。
 
 ---
 
@@ -81,7 +79,7 @@
       inset: 0;
       width: 100%;
       height: 100%;
-      transform-origin: 50% 15%;
+      transform-origin: 50% 20%;
       will-change: transform;
     }
 
@@ -150,8 +148,8 @@
       bottom: 0;
       left: 0;
       right: 0;
-      height: 90px;
-      background: linear-gradient(to top, rgba(0,0,0,0.26) 0%, rgba(0,0,0,0.08) 55%, rgba(0,0,0,0) 100%);
+      height: 110px;
+      background: linear-gradient(to top, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.1) 55%, rgba(0,0,0,0) 100%);
       z-index: 4;
       pointer-events: none;
     }
@@ -222,7 +220,7 @@
     .shorts-right-actions {
       position: absolute;
       right: 10px;
-      bottom: 12px;
+      bottom: 14px;
       z-index: 5;
       display: flex;
       flex-direction: column;
@@ -261,7 +259,7 @@
       position: absolute;
       left: 14px;
       right: 68px;
-      bottom: 12px;
+      bottom: 14px;
       z-index: 5;
       display: flex;
       flex-direction: column;
@@ -330,16 +328,23 @@
       text-overflow: ellipsis;
     }
 
-    .shorts-progress-touch {
-      position: absolute;
-      bottom: 44px;
-      left: 0;
-      right: 0;
-      height: 28px;
+    .shorts-bottom-dock {
+      position: relative;
+      width: 100%;
       z-index: 72;
       display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      background: #000000;
+    }
+
+    .shorts-progress-touch {
+      position: relative;
+      width: 100%;
+      height: 20px;
+      display: flex;
       align-items: flex-end;
-      padding-bottom: 2px;
+      padding-bottom: 4px;
       cursor: pointer;
       touch-action: none;
     }
@@ -381,19 +386,18 @@
     }
 
     .shorts-bottom-nav {
-      padding: 3px 12px max(4px, env(safe-area-inset-bottom, 4px)) 12px;
-      background: #000000;
+      padding: 2px 12px max(6px, env(safe-area-inset-bottom, 6px)) 12px;
+      background: transparent;
       display: flex;
       align-items: center;
       justify-content: center;
-      z-index: 10;
-      flex-shrink: 0;
+      width: 100%;
     }
 
     .nav-pill-bg {
       background: var(--yt-pill-nav);
       border-radius: 20px;
-      height: 34px;
+      height: 36px;
       width: 100%;
       display: flex;
       align-items: center;
@@ -413,25 +417,43 @@
       inset: 0;
       height: 100%;
     }
-    .shorts-app.nav-floating .shorts-bottom-nav {
+    .shorts-app.nav-floating .shorts-bottom-dock {
       position: absolute;
-      bottom: 0;
       left: 0;
       right: 0;
+      bottom: 0;
       background: transparent;
-      padding: 2px 12px max(4px, env(safe-area-inset-bottom, 4px)) 12px;
+      pointer-events: none;
+    }
+    .shorts-app.nav-floating .shorts-progress-touch,
+    .shorts-app.nav-floating .shorts-bottom-nav {
+      pointer-events: auto;
     }
     .shorts-app.nav-floating .nav-pill-bg {
-      background: rgba(28, 28, 28, 0.56);
+      background: rgba(28, 28, 28, 0.62);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
     }
 
-    .shorts-app.nav-hidden .shorts-bottom-nav {
-      display: none;
+    .shorts-app.nav-hidden .shorts-stage {
+      position: absolute;
+      inset: 0;
+      height: 100%;
+    }
+    .shorts-app.nav-hidden .shorts-bottom-dock {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: transparent;
+      pointer-events: none;
     }
     .shorts-app.nav-hidden .shorts-progress-touch {
-      bottom: 0;
+      pointer-events: auto;
+      padding-bottom: max(2px, env(safe-area-inset-bottom, 2px));
+    }
+    .shorts-app.nav-hidden .shorts-bottom-nav {
+      display: none;
     }
 
     #centerFeedback {
@@ -816,14 +838,21 @@
       </div>
     </div>
 
-    <nav class="shorts-bottom-nav" id="bottomNav">
-      <div class="nav-pill-bg">
-        <svg width="23" height="23" viewBox="0 0 24 24" fill="white"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><path d="M17.77 10.32l-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L5.5 14.9a3.74 3.74 0 0 0 3.5 6.62l8.5-4.5a3.74 3.74 0 0 0 .27-6.7z"/><polygon points="10 15 15 12 10 9 10 15" fill="white"/></svg>
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-        <div class="nav-avatar"></div>
+    <div class="shorts-bottom-dock" id="bottomDock">
+      <div class="shorts-progress-touch" id="progressContainer">
+        <div class="shorts-progress-track">
+          <div class="shorts-progress-fill" id="progressFill"></div>
+        </div>
       </div>
-    </nav>
+      <nav class="shorts-bottom-nav" id="bottomNav">
+        <div class="nav-pill-bg">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="white"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><path d="M17.77 10.32l-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L5.5 14.9a3.74 3.74 0 0 0 3.5 6.62l8.5-4.5a3.74 3.74 0 0 0 .27-6.7z"/><polygon points="10 15 15 12 10 9 10 15" fill="white"/></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+          <div class="nav-avatar"></div>
+        </div>
+      </nav>
+    </div>
 
     <div class="shorts-top-bar">
       <div class="top-left" id="secretLongPress">
@@ -874,12 +903,6 @@
       </div>
 
       <div class="grid-ten-bar" id="gridTenBar">點此處為 10</div>
-    </div>
-
-    <div class="shorts-progress-touch" id="progressContainer">
-      <div class="shorts-progress-track">
-        <div class="shorts-progress-fill" id="progressFill"></div>
-      </div>
     </div>
   </div>
 
@@ -981,7 +1004,7 @@
           </select>
         </div>
         <div class="api-status-row">
-          <span id="voiceStatusText" style="color:#aaa;">請先輸入 Key 並測試</span>
+          <span id="voiceStatusText" style="color:#aaa;">請先按測試授權麥克風，表演不重複跳窗</span>
           <button class="btn-mini" id="btnTestVoice" type="button">測試語音</button>
         </div>
       </div>
@@ -1021,12 +1044,12 @@
         </select>
       </div>
       <div class="setting-item">
-        <span>底部填滿放大</span>
+        <span>畫面填滿放大</span>
         <select id="optVideoZoom">
-          <option value="1">原始比例 (1.0x)</option>
-          <option value="1.12">微放大補滿 (1.12x)</option>
-          <option value="1.18" selected>標準去黑邊 (1.18x)</option>
-          <option value="1.28">強力去黑邊 (1.28x)</option>
+          <option value="1" selected>原始比例 (1.0x，推薦)</option>
+          <option value="1.08">微放大補邊 (1.08x)</option>
+          <option value="1.15">標準去黑邊 (1.15x)</option>
+          <option value="1.25">強力去黑邊 (1.25x)</option>
         </select>
       </div>
       <div class="setting-item">
@@ -1109,6 +1132,7 @@
     const shortsApp = document.getElementById("shortsApp");
     const shortsStage = document.getElementById("shortsStage");
     const videoZoomWrap = document.getElementById("videoZoomWrap");
+    const bottomDock = document.getElementById("bottomDock");
     const bottomNav = document.getElementById("bottomNav");
     const shortsBottomInfo = document.getElementById("shortsBottomInfo");
     const shortsRightActions = document.getElementById("shortsRightActions");
@@ -1211,7 +1235,7 @@
 
     let voiceState = "idle";
     let voiceSessionToken = 0;
-    let activeMediaStream = null;
+    let persistentMicStream = null;
     let activeMediaRecorder = null;
     let activeAudioChunks = [];
     let activeAudioMime = "";
@@ -1256,7 +1280,7 @@
     if (localStorage.getItem("yt_trans_type_v2")) optTransitionType.value = localStorage.getItem("yt_trans_type_v2");
     if (localStorage.getItem("yt_trans_speed")) optTransitionSpeed.value = localStorage.getItem("yt_trans_speed");
     if (localStorage.getItem("yt_nav_mode_v2")) optNavMode.value = localStorage.getItem("yt_nav_mode_v2");
-    if (localStorage.getItem("yt_video_zoom")) optVideoZoom.value = localStorage.getItem("yt_video_zoom");
+    if (localStorage.getItem("yt_video_zoom_v2")) optVideoZoom.value = localStorage.getItem("yt_video_zoom_v2");
 
     syncVoiceProviderUI();
     syncInputModeUI();
@@ -1304,6 +1328,9 @@
       syncInputModeUI();
       stopApiPolling();
       stopVoiceCapture(true);
+      if (nextMode !== "voice") {
+        releasePersistentMic();
+      }
       if (state === "WAIT_SUIT" || state === "WAIT_RANK") {
         resetTrickState();
         return;
@@ -1312,7 +1339,6 @@
         startApiPolling();
       } else if (nextMode === "voice") {
         tinyIndicator.style.background = "transparent";
-        maybeAutoStartVoice();
       } else if (state === "PLAYING_INTRO") {
         tinyIndicator.style.background = "transparent";
       }
@@ -1647,6 +1673,28 @@
       });
     }
 
+    function isMicStreamLive() {
+      if (!persistentMicStream) return false;
+      const tracks = persistentMicStream.getAudioTracks();
+      return tracks.length > 0 && tracks.some((t) => t.readyState === "live");
+    }
+
+    function setMicTracksEnabled(enabled) {
+      if (!persistentMicStream) return;
+      try {
+        persistentMicStream.getAudioTracks().forEach((tr) => { tr.enabled = enabled; });
+      } catch (_) {}
+    }
+
+    function releasePersistentMic() {
+      if (persistentMicStream) {
+        try {
+          persistentMicStream.getTracks().forEach((tr) => tr.stop());
+        } catch (_) {}
+        persistentMicStream = null;
+      }
+    }
+
     function cleanupVoiceAudioResources() {
       if (voiceMaxTimer) {
         clearTimeout(voiceMaxTimer);
@@ -1660,12 +1708,7 @@
         try { activeAudioCtx.close(); } catch (_) {}
         activeAudioCtx = null;
       }
-      if (activeMediaStream) {
-        try {
-          activeMediaStream.getTracks().forEach((tr) => tr.stop());
-        } catch (_) {}
-        activeMediaStream = null;
-      }
+      setMicTracksEnabled(false);
       activeMediaRecorder = null;
     }
 
@@ -1782,6 +1825,23 @@
       return parts.map((p) => p.text || "").join(" ").trim();
     }
 
+    async function obtainMicStream() {
+      if (isMicStreamLive()) {
+        setMicTracksEnabled(true);
+        return persistentMicStream;
+      }
+      releasePersistentMic();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+      persistentMicStream = stream;
+      return stream;
+    }
+
     async function startVoiceCapture(options = {}) {
       const { isTest = false, useVad = false, keepPaused = false } = options;
       const provider = optVoiceProvider.value;
@@ -1820,16 +1880,10 @@
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
-        });
+        const stream = await obtainMicStream();
 
         if (session !== voiceSessionToken || (!isTest && (gen !== trickGen || state !== "PLAYING_INTRO"))) {
-          stream.getTracks().forEach((tr) => tr.stop());
+          setMicTracksEnabled(false);
           return;
         }
 
@@ -1837,13 +1891,25 @@
           introVideo.play().catch(() => {});
         }
 
-        activeMediaStream = stream;
         activeAudioChunks = [];
         activeAudioMime = pickSupportedAudioMimeType();
 
-        const recorder = activeAudioMime
-          ? new MediaRecorder(stream, { mimeType: activeAudioMime })
-          : new MediaRecorder(stream);
+        let recorder;
+        try {
+          recorder = activeAudioMime
+            ? new MediaRecorder(stream, { mimeType: activeAudioMime })
+            : new MediaRecorder(stream);
+        } catch (_) {
+          releasePersistentMic();
+          const freshStream = await obtainMicStream();
+          if (session !== voiceSessionToken) {
+            setMicTracksEnabled(false);
+            return;
+          }
+          recorder = activeAudioMime
+            ? new MediaRecorder(freshStream, { mimeType: activeAudioMime })
+            : new MediaRecorder(freshStream);
+        }
 
         activeMediaRecorder = recorder;
 
@@ -2005,12 +2071,24 @@
       }
     }
 
-    function maybeAutoStartVoice() {
+    async function maybeAutoStartVoice() {
       if (optInputMode.value !== "voice" || state !== "PLAYING_INTRO") return;
       if (optVoiceTrigger.value !== "auto_vad") return;
       if (apiParsedCard || voiceState === "listening" || voiceState === "recognizing") return;
       if (!getActiveVoiceKey()) return;
-      startVoiceCapture({ isTest: false, useVad: true, keepPaused: false });
+
+      if (isMicStreamLive()) {
+        startVoiceCapture({ isTest: false, useVad: true, keepPaused: false });
+        return;
+      }
+      if (navigator.permissions && typeof navigator.permissions.query === "function") {
+        try {
+          const perm = await navigator.permissions.query({ name: "microphone" });
+          if (perm.state === "granted") {
+            startVoiceCapture({ isTest: false, useVad: true, keepPaused: false });
+          }
+        } catch (_) {}
+      }
     }
 
     function unlockRevealInsideGesture() {
@@ -2050,20 +2128,13 @@
     }
 
     function syncProgressBarPosition() {
-      if (optNavMode.value === "hidden") {
-        progressContainer.style.bottom = "0px";
-        shortsBottomInfo.style.bottom = "max(14px, env(safe-area-inset-bottom, 14px))";
-        shortsRightActions.style.bottom = "max(14px, env(safe-area-inset-bottom, 14px))";
-      } else if (optNavMode.value === "floating") {
-        const navH = bottomNav.getBoundingClientRect().height || 42;
-        progressContainer.style.bottom = navH + "px";
-        shortsBottomInfo.style.bottom = (navH + 10) + "px";
-        shortsRightActions.style.bottom = (navH + 10) + "px";
+      if (optNavMode.value === "compact") {
+        shortsBottomInfo.style.bottom = "14px";
+        shortsRightActions.style.bottom = "14px";
       } else {
-        const navH = bottomNav.getBoundingClientRect().height || 42;
-        progressContainer.style.bottom = navH + "px";
-        shortsBottomInfo.style.bottom = "12px";
-        shortsRightActions.style.bottom = "12px";
+        const dockH = bottomDock.getBoundingClientRect().height || 52;
+        shortsBottomInfo.style.bottom = (dockH + 6) + "px";
+        shortsRightActions.style.bottom = (dockH + 6) + "px";
       }
     }
 
@@ -2079,6 +2150,7 @@
     }
 
     window.addEventListener("resize", syncProgressBarPosition);
+    window.addEventListener("load", syncProgressBarPosition);
 
     function clearRevealTimers() {
       if (revealWatchdogTimer) {
@@ -3505,7 +3577,7 @@
       applyNavMode();
     });
     optVideoZoom.addEventListener("change", () => {
-      localStorage.setItem("yt_video_zoom", optVideoZoom.value);
+      localStorage.setItem("yt_video_zoom_v2", optVideoZoom.value);
       applyVideoFill();
     });
     optTransitionType.addEventListener("change", () => localStorage.setItem("yt_trans_type_v2", optTransitionType.value));
