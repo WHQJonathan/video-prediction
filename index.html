@@ -1,16 +1,16 @@
-從截圖看得很清楚，這兩個問題的原因與修正方式如下：
+說得對！如果測試完把麥克風一直開著（`enabled = false`），iPhone 狀態列會一直亮著橘色錄音點，還會讓系統維持在通話模式導致影片聲音變小、正式表演穿幫。
 
-### 1. 一開始影片畫面有問題（截圖中兩個異常）
-- **進度條壓到下方導覽列圖示**：截圖最下面可以看到紅色進度線直接切過「首頁 / Shorts / + / 頭像」膠囊中間。原因是之前用 JS 算絕對定位高度時，遇上 iPhone 底部安全區（`env(safe-area-inset-bottom)`）導致錯位。
-  - **已修正**：改用純 CSS Flexbox 把進度條與底部導覽列放進同一個 `#bottomDock` 容器上下排列，**結構上完全不可能重疊**，同時修正下方文字欄高度。
-- **開頭畫面被過度放大裁切**：上版把放大倍率預設成 `1.18x`，導致開頭影片左右兩側的手部被裁掉太多。
-  - **已修正**：已把「底部填滿放大」預設改回 **`1.0x`（原始比例）**（並更新儲存鍵 `yt_video_zoom_v2`），恢復正常構圖；若需要微裁邊可在後台自行調 `1.08x / 1.15x`。
+我已經改回**「用完立刻徹底關閉麥克風」**的機制，並做過 Code Review 確認以下修正：
 
-### 2. 開啟語音功能會一直跳出訊息框
-- **原因**：iOS Safari / PWA / 內建瀏覽器在每次呼叫 `track.stop()` 釋放麥克風後，下一次重新 `getUserMedia()` 就會**再次跳出系統「想要取用您的麥克風」彈窗**；另外原本在後台切換到語音模式或進場 `auto_vad` 時也會主動觸發 `getUserMedia()` 導致跳窗。
-- **已修正**：
-  1. **保留並重複使用已授權的麥克風連線 (`persistentMicStream`)**：錄音結束時只將音軌設為靜音休眠（`track.enabled = false`），不銷毀連線；之後按暫停收音、重置魔術或再次測試都會**直接沿用同一個授權**，表演過程中**不會再重複跳出詢問框**（切離語音模式時才會真正釋放）。
-  2. **不主動搶先彈窗**：在後台切換模式或開啟網頁時，若瀏覽器尚未授權麥克風，不會自動跳出權限視窗干擾；你只要在後台先按一次「**測試語音**」完成授權，上台表演就不會再看到訊息框。
+### Code Review 修正重點
+1. **測試與錄音結束立刻釋放麥克風（`track.stop()`）**：
+   - 移除先前保留麥克風連線的做法，不論是按「測試語音」還是表演時收音，結束瞬間立刻執行 `tr.stop()` 徹底關閉硬體麥克風（橘點立刻消失、影片音量恢復正常）。
+2. **關閉麥克風瞬間的 iOS 播放保護**：
+   - iPhone 在 `tr.stop()` 切換回一般喇叭輸出時，偶爾會讓正在播的影片瞬間暫停；已在 `cleanupVoiceAudioResources()` 補上狀態檢查，若關閉麥克風前影片正在播放，會自動確保它繼續順暢播放。
+3. **避免無預警跳出權限視窗**：
+   - 切換模式或關閉後台時不再主動調用麥克風；只有你真的按暫停收音（或瀏覽器權限已設為「永遠允許」且選用自動偵測）時才會開啟麥克風。
+
+> 💡 **關於 iPhone 一直跳詢問框的解法**：請在 **Safari**（不要用 Messenger 內建瀏覽器，內建瀏覽器每次都會重問）打開網址後，點網址列左側的選項 → 網站設定 → **麥克風改為「允許」**，這樣既不會把麥克風一直開著，表演時按暫停也不會再跳任何提示框！
 
 ---
 
@@ -1004,7 +1004,7 @@
           </select>
         </div>
         <div class="api-status-row">
-          <span id="voiceStatusText" style="color:#aaa;">請先按測試授權麥克風，表演不重複跳窗</span>
+          <span id="voiceStatusText" style="color:#aaa;">測試完會立刻關閉麥克風，不會常駐開啟</span>
           <button class="btn-mini" id="btnTestVoice" type="button">測試語音</button>
         </div>
       </div>
@@ -1235,7 +1235,7 @@
 
     let voiceState = "idle";
     let voiceSessionToken = 0;
-    let persistentMicStream = null;
+    let activeMediaStream = null;
     let activeMediaRecorder = null;
     let activeAudioChunks = [];
     let activeAudioMime = "";
@@ -1328,9 +1328,6 @@
       syncInputModeUI();
       stopApiPolling();
       stopVoiceCapture(true);
-      if (nextMode !== "voice") {
-        releasePersistentMic();
-      }
       if (state === "WAIT_SUIT" || state === "WAIT_RANK") {
         resetTrickState();
         return;
@@ -1634,7 +1631,7 @@
       }, 1200);
     }
 
-    /* ================= 語音辨識 (OpenAI / Gemini) ================= */
+    /* ================= 語音辨識 (OpenAI / Gemini，用完立即關閉麥克風) ================= */
     function pickSupportedAudioMimeType() {
       if (typeof MediaRecorder === "undefined") return "";
       const candidates = [
@@ -1673,28 +1670,6 @@
       });
     }
 
-    function isMicStreamLive() {
-      if (!persistentMicStream) return false;
-      const tracks = persistentMicStream.getAudioTracks();
-      return tracks.length > 0 && tracks.some((t) => t.readyState === "live");
-    }
-
-    function setMicTracksEnabled(enabled) {
-      if (!persistentMicStream) return;
-      try {
-        persistentMicStream.getAudioTracks().forEach((tr) => { tr.enabled = enabled; });
-      } catch (_) {}
-    }
-
-    function releasePersistentMic() {
-      if (persistentMicStream) {
-        try {
-          persistentMicStream.getTracks().forEach((tr) => tr.stop());
-        } catch (_) {}
-        persistentMicStream = null;
-      }
-    }
-
     function cleanupVoiceAudioResources() {
       if (voiceMaxTimer) {
         clearTimeout(voiceMaxTimer);
@@ -1708,8 +1683,22 @@
         try { activeAudioCtx.close(); } catch (_) {}
         activeAudioCtx = null;
       }
-      setMicTracksEnabled(false);
+      const shouldResumeIntro = state === "PLAYING_INTRO" && !introNeedsTap && optVoiceTrigger.value !== "pause_play" && !introVideo.paused && !introVideo.ended;
+      if (activeMediaStream) {
+        try {
+          activeMediaStream.getTracks().forEach((tr) => tr.stop());
+        } catch (_) {}
+        activeMediaStream = null;
+      }
       activeMediaRecorder = null;
+
+      if (shouldResumeIntro) {
+        setTimeout(() => {
+          if (state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended && !introNeedsTap) {
+            introVideo.play().catch(() => {});
+          }
+        }, 80);
+      }
     }
 
     function stopVoiceCapture(cancelOnly = false) {
@@ -1825,23 +1814,6 @@
       return parts.map((p) => p.text || "").join(" ").trim();
     }
 
-    async function obtainMicStream() {
-      if (isMicStreamLive()) {
-        setMicTracksEnabled(true);
-        return persistentMicStream;
-      }
-      releasePersistentMic();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-      persistentMicStream = stream;
-      return stream;
-    }
-
     async function startVoiceCapture(options = {}) {
       const { isTest = false, useVad = false, keepPaused = false } = options;
       const provider = optVoiceProvider.value;
@@ -1880,10 +1852,16 @@
       }
 
       try {
-        const stream = await obtainMicStream();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
 
         if (session !== voiceSessionToken || (!isTest && (gen !== trickGen || state !== "PLAYING_INTRO"))) {
-          setMicTracksEnabled(false);
+          stream.getTracks().forEach((tr) => tr.stop());
           return;
         }
 
@@ -1891,25 +1869,13 @@
           introVideo.play().catch(() => {});
         }
 
+        activeMediaStream = stream;
         activeAudioChunks = [];
         activeAudioMime = pickSupportedAudioMimeType();
 
-        let recorder;
-        try {
-          recorder = activeAudioMime
-            ? new MediaRecorder(stream, { mimeType: activeAudioMime })
-            : new MediaRecorder(stream);
-        } catch (_) {
-          releasePersistentMic();
-          const freshStream = await obtainMicStream();
-          if (session !== voiceSessionToken) {
-            setMicTracksEnabled(false);
-            return;
-          }
-          recorder = activeAudioMime
-            ? new MediaRecorder(freshStream, { mimeType: activeAudioMime })
-            : new MediaRecorder(freshStream);
-        }
+        const recorder = activeAudioMime
+          ? new MediaRecorder(stream, { mimeType: activeAudioMime })
+          : new MediaRecorder(stream);
 
         activeMediaRecorder = recorder;
 
@@ -1948,7 +1914,7 @@
           if (isTest) {
             btnTestVoice.classList.remove("recording");
             btnTestVoice.textContent = "測試語音";
-            voiceStatusText.textContent = `🤖 ${engineName} 辨識中...`;
+            voiceStatusText.textContent = `🤖 ${engineName} 辨識中 (麥克風已關閉)...`;
             voiceStatusText.style.color = "#3ea6ff";
           } else {
             if (optDot.checked) tinyIndicator.style.background = "rgba(255, 204, 0, 0.85)";
@@ -2077,10 +2043,6 @@
       if (apiParsedCard || voiceState === "listening" || voiceState === "recognizing") return;
       if (!getActiveVoiceKey()) return;
 
-      if (isMicStreamLive()) {
-        startVoiceCapture({ isTest: false, useVad: true, keepPaused: false });
-        return;
-      }
       if (navigator.permissions && typeof navigator.permissions.query === "function") {
         try {
           const perm = await navigator.permissions.query({ name: "microphone" });
