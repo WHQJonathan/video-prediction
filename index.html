@@ -1,14 +1,14 @@
-問題找到了！你按暫停後講完不會自己關閉與繼續播放，是因為：
-1. 上一版在 `pause_play`（按暫停收音）模式下**沒有開啟語音停頓自動偵測（`useVad: false`）**，所以它一直在等「你再點一下螢幕」才肯停止錄音並繼續播放。
-2. 另外也一併做了 Code Review，修正了 **iOS Safari 上 `AudioContext` 容易被 `await` 阻斷成 `suspended` 狀態** 以及 **門檻過高** 導致停頓偵測失靈的問題。
+已經依照你的需求全部改好並做過 Code Review：
 
-### 這次修正的行為（按暫停 → 自動收音 → 講完自動續播轉場）
-1. **按一下螢幕（暫停）**：影片暫停並開啟麥克風收音，同時在點擊當下同步啟動 `AudioContext` 音量偵測（解決 iOS Safari 偵測不到聲音的 Bug）。
-2. **講完牌名停頓約 `0.75 秒`**：
-   - 自動偵測到講完話 → **立刻停止錄音並關閉硬體麥克風（橘點馬上消失）**。
-   - 馬上送給 OpenAI / Gemini 辨識並預載第二支影片。
-   - **自動恢復播放第一支影片**，接續播完進入黑色過場轉接第二支揭曉影片（完全不用再點第二下；若想提早手動按播放也一樣支援）。
-3. **後台「測試語音」按鈕**也同步加上自動停頓偵測，上台前可先實測「講完自動停止與辨識」的靈敏度。
+### 這次更新的 3 個行為調整
+1. **暫停收音講完後，自動關麥＋辨識預載，但「不會自己播放」**：
+   - 點一下螢幕暫停並開始收音；講完牌名停頓約 `0.75 秒` 後，系統會**自動關閉麥克風**並送交 OpenAI / Gemini 辨識、預載第二支影片（右下角確認點會變成微白，練習模式會顯示 `✅ 已辨識 [...]！點一下螢幕繼續播放`）。
+   - 影片會**保持暫停**，等你自己再點一下螢幕才會繼續播放並接續轉場。
+2. **選語音模式即可直接授權麥克風，不必測試**：
+   - 在後台切換成「**語音辨識**」或按「**改用此模式**」，以及新增的「**授權麥克風**」按鈕，都會向瀏覽器取得一次麥克風權限並**立刻關閉麥克風（`track.stop()`）**，不用特地錄音測試也能完成授權，且不會常駐開啟。
+3. **回到表演畫面不馬上播放，等你按開始才播**：
+   - 後台新增「**回到畫面先暫停，等按開始才播放**」（預設開啟）。
+   - 進入控制台時會先暫停背景影片；按「**完成**」或「**重置魔術**」回到表演畫面後，畫面會停在第一格並顯示 `▶` 按鈕，**等你按一下螢幕才從頭開始播放（並同時解鎖有聲播放）**。
 
 ---
 
@@ -738,6 +738,13 @@
       word-break: break-word;
     }
 
+    .status-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
     .btn-mini {
       padding: 5px 9px;
       border: none;
@@ -996,14 +1003,17 @@
         <div class="setting-item">
           <span>語音觸發方式</span>
           <select id="optVoiceTrigger">
-            <option value="pause_play" selected>按暫停收音 → 講完自動續播轉場</option>
+            <option value="pause_play" selected>按暫停收音 → 講完自動停錄(等按播放)</option>
             <option value="tap_toggle">邊播邊錄 (點開始 / 再點送出)</option>
             <option value="auto_vad">進場自動聽 + 停頓自動送出</option>
           </select>
         </div>
         <div class="api-status-row">
-          <span id="voiceStatusText" style="color:#aaa;">測試完會立刻關閉麥克風，不會常駐開啟</span>
-          <button class="btn-mini" id="btnTestVoice" type="button">測試語音</button>
+          <span id="voiceStatusText" style="color:#aaa;">選用即會授權並立即關閉麥克風</span>
+          <div class="status-actions">
+            <button class="btn-mini" id="btnAuthMic" type="button">授權麥克風</button>
+            <button class="btn-mini" id="btnTestVoice" type="button">測試語音</button>
+          </div>
         </div>
       </div>
 
@@ -1025,6 +1035,10 @@
         </div>
       </div>
 
+      <div class="setting-item">
+        <span>回到畫面先暫停，等按開始才播放</span>
+        <input type="checkbox" id="optWaitToStart" checked />
+      </div>
       <div class="setting-item">
         <span>App 內建瀏覽器提示跳轉</span>
         <input type="checkbox" id="optIabPrompt" />
@@ -1180,7 +1194,9 @@
     const optGeminiModel = document.getElementById("optGeminiModel");
     const optVoiceTrigger = document.getElementById("optVoiceTrigger");
     const voiceStatusText = document.getElementById("voiceStatusText");
+    const btnAuthMic = document.getElementById("btnAuthMic");
     const btnTestVoice = document.getElementById("btnTestVoice");
+    const optWaitToStart = document.getElementById("optWaitToStart");
     const optIabPrompt = document.getElementById("optIabPrompt");
     const optPractice = document.getElementById("optPractice");
     const optNavMode = document.getElementById("optNavMode");
@@ -1268,6 +1284,9 @@
     if (localStorage.getItem("yt_gemini_key")) optGeminiKey.value = localStorage.getItem("yt_gemini_key");
     if (localStorage.getItem("yt_gemini_model")) optGeminiModel.value = localStorage.getItem("yt_gemini_model");
     if (localStorage.getItem("yt_voice_trigger_v2")) optVoiceTrigger.value = localStorage.getItem("yt_voice_trigger_v2");
+    if (localStorage.getItem("yt_wait_to_start") !== null) {
+      optWaitToStart.checked = localStorage.getItem("yt_wait_to_start") === "true";
+    }
     if (localStorage.getItem("yt_iab_prompt") !== null) {
       optIabPrompt.checked = localStorage.getItem("yt_iab_prompt") === "true";
     }
@@ -1320,24 +1339,62 @@
       btnUseVoiceMode.style.display = isVoice ? "none" : "inline-block";
     }
 
-    function setInputMode(nextMode) {
+    async function authorizeMicOnce() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        voiceStatusText.textContent = "此瀏覽器不支援麥克風 (請用 HTTPS Safari/Chrome)";
+        voiceStatusText.style.color = "#ff4e45";
+        return false;
+      }
+      voiceStatusText.textContent = "正在取得麥克風授權...";
+      voiceStatusText.style.color = "#ffcc00";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+        stream.getTracks().forEach((tr) => tr.stop());
+        voiceLastError = "";
+        voiceStatusText.textContent = "✅ 麥克風已授權 (已關閉待機，不必測試)";
+        voiceStatusText.style.color = "#4cd964";
+        return true;
+      } catch (err) {
+        voiceLastError = `麥克風授權失敗 (${err.message})`;
+        voiceStatusText.textContent = voiceLastError;
+        voiceStatusText.style.color = "#ff4e45";
+        return false;
+      }
+    }
+
+    function setInputMode(nextMode, autoAuthorizeMic = false) {
       optInputMode.value = nextMode;
       localStorage.setItem("yt_input_mode", nextMode);
       syncInputModeUI();
       stopApiPolling();
       stopVoiceCapture(true);
       if (state === "WAIT_SUIT" || state === "WAIT_RANK") {
-        resetTrickState();
-        return;
-      }
-      if (nextMode === "api") {
+        resetTrickState(optWaitToStart.checked);
+      } else if (nextMode === "api") {
         startApiPolling();
       } else if (nextMode === "voice") {
         tinyIndicator.style.background = "transparent";
+        if (autoAuthorizeMic) {
+          authorizeMicOnce();
+        }
       } else if (state === "PLAYING_INTRO") {
         tinyIndicator.style.background = "transparent";
       }
       updateGridDisplay();
+    }
+
+    function openSettingsModal() {
+      stopVoiceCapture(true);
+      stopApiPolling();
+      introVideo.pause();
+      revealVideo.pause();
+      settingsModal.style.display = "flex";
     }
 
     function isInAppBrowser() {
@@ -1847,7 +1904,6 @@
       voiceLastError = "";
       voiceState = "listening";
 
-      // 必須在 await getUserMedia 之前同步於點擊手勢內建立並啟動 AudioContext，否則 iOS Safari 會處於 suspended
       let vadCtx = null;
       if (useVad) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -2715,6 +2771,21 @@
 
     progressContainer.addEventListener("click", (e) => e.stopPropagation());
 
+    function parkIntroAtStartForTap() {
+      introVideo.pause();
+      if (introVideo.readyState >= 2) {
+        try { introVideo.currentTime = 0.001; } catch (_) {}
+      } else {
+        const gen = trickGen;
+        introVideo.addEventListener("loadeddata", () => {
+          if (gen === trickGen && introNeedsTap && introVideo.paused) {
+            try { introVideo.currentTime = 0.001; } catch (_) {}
+          }
+        }, { once: true });
+      }
+      showPersistentPlayPrompt();
+    }
+
     async function startIntroAutoplay() {
       introVideo.src = INTRO_VIDEO_URL;
       introVideo.loop = false;
@@ -2725,6 +2796,13 @@
         iabModal.style.display = "flex";
         updateGridDisplay();
         startApiPolling();
+        return;
+      }
+
+      if (optInputMode.value === "voice" && optWaitToStart.checked) {
+        introVideo.load();
+        parkIntroAtStartForTap();
+        updateGridDisplay();
         return;
       }
 
@@ -2834,7 +2912,9 @@
       if (optPractice.checked) {
         magicTouchLayer.classList.add("practice-mode");
         const engineName = optVoiceProvider.value === "openai" ? "OpenAI" : "Gemini";
-        if (optInputMode.value === "api") {
+        if (introNeedsTap) {
+          practiceBanner.textContent = "待命狀態：點一下螢幕 ▶ 開始播放表演";
+        } else if (optInputMode.value === "api") {
           if (apiParsedCard) {
             const label = apiParsedCard.isJoker ? "JOKER" : `${apiParsedCard.rank}${apiParsedCard.suit}`;
             practiceBanner.textContent = `API 模式：已讀取 [${label}] (等 Dejavu 播完)`;
@@ -2844,23 +2924,29 @@
         } else if (optInputMode.value === "voice") {
           if (apiParsedCard) {
             const label = apiParsedCard.isJoker ? "JOKER" : `${apiParsedCard.rank}${apiParsedCard.suit}`;
-            practiceBanner.textContent = `${engineName} 已辨識 [${label}] (點螢幕可重錄)`;
+            practiceBanner.textContent = introVideo.paused
+              ? `✅ 已辨識 [${label}]！點一下螢幕繼續播放`
+              : `${engineName} 已辨識 [${label}] (點螢幕可重錄)`;
           } else if (!getActiveVoiceKey()) {
             practiceBanner.textContent = `語音模式：請先至設定填入 ${engineName} Key`;
           } else if (voiceState === "listening") {
             if (optVoiceTrigger.value === "pause_play") {
-              practiceBanner.textContent = "🎤 收音中... 講完停頓自動續播轉場";
+              practiceBanner.textContent = "🎤 收音中... 講完停頓會自動關閉麥克風";
             } else if (optVoiceTrigger.value === "tap_toggle") {
               practiceBanner.textContent = "🎤 收音中... 說完請再點一下螢幕送出";
             } else {
               practiceBanner.textContent = "🎤 收音中... 講完停頓將自動送出";
             }
           } else if (voiceState === "recognizing") {
-            practiceBanner.textContent = `🤖 ${engineName} 辨識牌面中...`;
+            practiceBanner.textContent = `🤖 ${engineName} 辨識中 (麥克風已關)...`;
           } else if (voiceLastError) {
-            practiceBanner.textContent = `⚠️ ${voiceLastError} (點螢幕重試)`;
+            practiceBanner.textContent = introVideo.paused
+              ? `⚠️ ${voiceLastError} (點螢幕繼續播放)`
+              : `⚠️ ${voiceLastError} (點螢幕重試)`;
           } else if (optVoiceTrigger.value === "pause_play") {
-            practiceBanner.textContent = `${engineName} 語音：點一下暫停並收音，講完自動續播`;
+            practiceBanner.textContent = introVideo.paused
+              ? "已暫停：點一下螢幕繼續播放"
+              : `${engineName} 語音：點一下暫停並收音 (講完不自動播)`;
           } else {
             practiceBanner.textContent = `${engineName} 語音：點一下螢幕開始收音`;
           }
@@ -2885,7 +2971,7 @@
       }
     }
 
-    function resetTrickState() {
+    function resetTrickState(waitForTap = optWaitToStart.checked) {
       trickGen++;
       singleSrcToken++;
       revealAttemptToken++;
@@ -2922,7 +3008,7 @@
         introVideo.src = INTRO_VIDEO_URL;
         introVideo.load();
       } else {
-        introVideo.currentTime = 0;
+        try { introVideo.currentTime = 0.001; } catch (_) {}
       }
 
       currentBarPct = 0;
@@ -2932,12 +3018,18 @@
       progressFill.style.width = "0%";
       tinyIndicator.style.background = "transparent";
 
-      introVideo.play().catch(() => {
-        showPersistentPlayPrompt();
-      });
-      updateGridDisplay();
-      startApiPolling();
-      maybeAutoStartVoice();
+      if (waitForTap) {
+        parkIntroAtStartForTap();
+        updateGridDisplay();
+        if (optInputMode.value === "api") startApiPolling();
+      } else {
+        introVideo.play().catch(() => {
+          showPersistentPlayPrompt();
+        });
+        updateGridDisplay();
+        startApiPolling();
+        maybeAutoStartVoice();
+      }
     }
 
     magicTouchLayer.addEventListener("click", (e) => {
@@ -2959,6 +3051,7 @@
           muteBadge.style.display = "block";
           introVideo.play().catch(() => {});
         });
+        updateGridDisplay();
         maybeAutoStartVoice();
         return;
       }
@@ -2983,13 +3076,14 @@
             introVideo.pause();
             flashCenterIcon("pause");
             apiParsedCard = null;
-            startVoiceCapture({ isTest: false, useVad: true, keepPaused: true, autoResumeAfter: true });
+            startVoiceCapture({ isTest: false, useVad: true, keepPaused: true, autoResumeAfter: false });
           } else {
             introVideo.play().catch(() => {});
             flashCenterIcon("play");
             if (voiceState === "listening") {
               stopVoiceCapture(false);
             }
+            updateGridDisplay();
           }
           return;
         }
@@ -3497,6 +3591,11 @@
       revealVideo.muted = false;
       muteBadge.style.display = "none";
       unlockRevealInsideGesture();
+      if (optInputMode.value === "voice" && optWaitToStart.checked) {
+        parkIntroAtStartForTap();
+        updateGridDisplay();
+        return;
+      }
       introVideo.play().catch(() => {
         introVideo.muted = true;
         revealVideo.muted = true;
@@ -3510,21 +3609,22 @@
 
     document.getElementById("btnOpenSettings").addEventListener("click", (e) => {
       e.stopPropagation();
-      settingsModal.style.display = "flex";
+      openSettingsModal();
     });
 
     const secretLongPress = document.getElementById("secretLongPress");
     let pressTimer = null;
-    const startPress = () => { pressTimer = setTimeout(() => { settingsModal.style.display = "flex"; }, 900); };
+    const startPress = () => { pressTimer = setTimeout(openSettingsModal, 900); };
     const cancelPress = () => { if (pressTimer) clearTimeout(pressTimer); };
     secretLongPress.addEventListener("touchstart", startPress);
     secretLongPress.addEventListener("touchend", cancelPress);
     secretLongPress.addEventListener("mousedown", startPress);
     secretLongPress.addEventListener("mouseup", cancelPress);
 
-    optInputMode.addEventListener("change", () => setInputMode(optInputMode.value));
-    btnUseApiMode.addEventListener("click", () => setInputMode("api"));
-    btnUseVoiceMode.addEventListener("click", () => setInputMode("voice"));
+    optInputMode.addEventListener("change", () => setInputMode(optInputMode.value, optInputMode.value === "voice"));
+    btnUseApiMode.addEventListener("click", () => setInputMode("api", false));
+    btnUseVoiceMode.addEventListener("click", () => setInputMode("voice", true));
+    btnAuthMic.addEventListener("click", () => authorizeMicOnce());
 
     optVoiceProvider.addEventListener("change", () => {
       localStorage.setItem("yt_voice_provider", optVoiceProvider.value);
@@ -3572,6 +3672,10 @@
       }
     });
 
+    optWaitToStart.addEventListener("change", () => {
+      localStorage.setItem("yt_wait_to_start", String(optWaitToStart.checked));
+    });
+
     optIabPrompt.addEventListener("change", () => {
       localStorage.setItem("yt_iab_prompt", String(optIabPrompt.checked));
     });
@@ -3588,7 +3692,7 @@
 
     optPractice.addEventListener("change", () => {
       if (optPractice.checked && state === "REVEALING") {
-        resetTrickState();
+        resetTrickState(optWaitToStart.checked);
       } else {
         updateGridDisplay();
       }
@@ -3627,19 +3731,25 @@
     document.getElementById("btnCloseSettings").addEventListener("click", () => {
       settingsModal.style.display = "none";
       unlockRevealInsideGesture();
-      if (optPractice.checked && state === "REVEALING") {
-        resetTrickState();
+      if (optWaitToStart.checked) {
+        resetTrickState(true);
+      } else if (optPractice.checked && state === "REVEALING") {
+        resetTrickState(false);
       } else {
         updateGridDisplay();
-        if (optInputMode.value === "voice") {
-          maybeAutoStartVoice();
+        if (state === "REVEALING" && activeSegment === "reveal") {
+          revealVideo.play().catch(() => {});
+        } else if (state === "PLAYING_INTRO") {
+          introVideo.play().catch(() => {});
+          if (optInputMode.value === "api") startApiPolling();
+          if (optInputMode.value === "voice") maybeAutoStartVoice();
         }
       }
     });
 
     document.getElementById("btnResetTrick").addEventListener("click", () => {
       settingsModal.style.display = "none";
-      resetTrickState();
+      resetTrickState(optWaitToStart.checked);
     });
   </script>
 </body>
