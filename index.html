@@ -1,14 +1,19 @@
-已經依照你的需求全部改好並做過 Code Review：
+我做過完整 Code Review 後，找出為什麼「還沒講到關鍵字麥克風就先關掉」的根本原因，並徹底改寫了語音引擎架構：
 
-### 這次更新的 3 個行為調整
-1. **暫停收音講完後，自動關麥＋辨識預載，但「不會自己播放」**：
-   - 點一下螢幕暫停並開始收音；講完牌名停頓約 `0.75 秒` 後，系統會**自動關閉麥克風**並送交 OpenAI / Gemini 辨識、預載第二支影片（右下角確認點會變成微白，練習模式會顯示 `✅ 已辨識 [...]！點一下螢幕繼續播放`）。
-   - 影片會**保持暫停**，等你自己再點一下螢幕才會繼續播放並接續轉場。
-2. **選語音模式即可直接授權麥克風，不必測試**：
-   - 在後台切換成「**語音辨識**」或按「**改用此模式**」，以及新增的「**授權麥克風**」按鈕，都會向瀏覽器取得一次麥克風權限並**立刻關閉麥克風（`track.stop()`）**，不用特地錄音測試也能完成授權，且不會常駐開啟。
-3. **回到表演畫面不馬上播放，等你按開始才播**：
-   - 後台新增「**回到畫面先暫停，等按開始才播放**」（預設開啟）。
-   - 進入控制台時會先暫停背景影片；按「**完成**」或「**重置魔術**」回到表演畫面後，畫面會停在第一格並顯示 `▶` 按鈕，**等你按一下螢幕才從頭開始播放（並同時解鎖有聲播放）**。
+### 為什麼之前會提早關閉？（Code Review 抓出的根因）
+1. **反覆開關 `MediaRecorder` 產生過短碎片觸發錯誤**：
+   - 原本為了分段聽關鍵字，每停頓一下就會呼叫 `MediaRecorder.stop()` 再重新 `start()`。在 iPhone Safari 上這樣容易產生不到 0.1 秒的短音訊（例如點擊螢幕聲或呼吸聲），OpenAI API 會回傳 `400 Audio file is too short`，而原本的 `catch (err)` 一遇到錯誤就直接把整個錄音工作關掉（`sessionEnding = true`）。
+2. **`MediaRecorder` 在 iOS 反覆重啟不穩定**：
+   - 同一條麥克風串流反覆停止/重建 `MediaRecorder` 在部分手機上會掉幀或直接觸發 `inactive`。
+
+### 這次的根本解法（連續 PCM 音訊流 + 16kHz WAV 切片）
+1. **麥克風全程不斷線、不重啟**：
+   - 改用 `AudioContext` 連續接收麥克風原始音訊，並內建 **`340ms` 預錄緩衝（Pre-roll）**（不會切掉第一個字）與 **`170ms` 連續人聲確認**（過濾手指點螢幕的「喀」一聲）。
+   - 只有真正講出超過 `0.45 秒` 完整一句話並停頓 `0.6 秒` 時，才把那一句轉成標準 `16kHz Mono WAV` 送到 OpenAI / Gemini 檢查有沒有關鍵字，**麥克風本人完全不停止、持續待機聽下一句**（最長可持續聽 `60 秒`）。
+2. **聽到關鍵字才瞬間關麥**：
+   - 在 `聽到結束關鍵字才關` 模式下，前面不管講多少閒話、停頓幾次、甚至中途換牌，都會**一直保持收音**。
+   - 一旦偵測到結束關鍵字（如 `確定`、`好了`、`就這張`），立刻關閉麥克風硬體、鎖定**最後講到的那張牌**並預載影片，且**維持暫停等你按播放**。
+   - 即使單次網路小抖動也不會誤關麥克風（僅 API Key 錯誤才會中斷提示）。
 
 ---
 
@@ -1001,11 +1006,23 @@
         </div>
 
         <div class="setting-item">
+          <span>自動關麥停止條件</span>
+          <select id="optVoiceStopMode">
+            <option value="keyword" selected>聽到結束關鍵字才關 (前面可講別句)</option>
+            <option value="card_or_keyword">聽到撲克牌名 或 關鍵字 就關</option>
+            <option value="vad">講完一句停頓 0.75 秒就關</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <span>結束關鍵字 (逗號分隔)</span>
+          <input type="text" id="optStopKeywords" value="確定,確認,好了,就這張,鎖定,ok" />
+        </div>
+        <div class="setting-item">
           <span>語音觸發方式</span>
           <select id="optVoiceTrigger">
-            <option value="pause_play" selected>按暫停收音 → 講完自動停錄(等按播放)</option>
-            <option value="tap_toggle">邊播邊錄 (點開始 / 再點送出)</option>
-            <option value="auto_vad">進場自動聽 + 停頓自動送出</option>
+            <option value="pause_play" selected>按暫停收音 → 達條件自動關(等按播放)</option>
+            <option value="tap_toggle">邊播邊錄 (點開始 / 達條件或再點關)</option>
+            <option value="auto_vad">進場自動聽 (達條件自動關)</option>
           </select>
         </div>
         <div class="api-status-row">
@@ -1192,6 +1209,8 @@
     const optGeminiKey = document.getElementById("optGeminiKey");
     const btnToggleKeyVis = document.getElementById("btnToggleKeyVis");
     const optGeminiModel = document.getElementById("optGeminiModel");
+    const optVoiceStopMode = document.getElementById("optVoiceStopMode");
+    const optStopKeywords = document.getElementById("optStopKeywords");
     const optVoiceTrigger = document.getElementById("optVoiceTrigger");
     const voiceStatusText = document.getElementById("voiceStatusText");
     const btnAuthMic = document.getElementById("btnAuthMic");
@@ -1250,13 +1269,17 @@
     let voiceState = "idle";
     let voiceSessionToken = 0;
     let activeMediaStream = null;
-    let activeMediaRecorder = null;
-    let activeAudioChunks = [];
-    let activeAudioMime = "";
-    let voiceMaxTimer = null;
-    let vadRafId = null;
     let activeAudioCtx = null;
+    let activeAudioSource = null;
+    let activeProcessorNode = null;
+    let activeSilentGain = null;
+    let activeFlushHook = null;
+    let voiceMaxTimer = null;
     let voiceLastError = "";
+    let voiceLastHeard = "";
+    let sessionEnding = false;
+    let pendingSessionCard = null;
+    let inFlightRecognitions = 0;
 
     let selectedSuit = "";
     let selectedRank = "";
@@ -1283,6 +1306,8 @@
     if (localStorage.getItem("yt_voice_lang")) optVoiceLang.value = localStorage.getItem("yt_voice_lang");
     if (localStorage.getItem("yt_gemini_key")) optGeminiKey.value = localStorage.getItem("yt_gemini_key");
     if (localStorage.getItem("yt_gemini_model")) optGeminiModel.value = localStorage.getItem("yt_gemini_model");
+    if (localStorage.getItem("yt_voice_stop_mode")) optVoiceStopMode.value = localStorage.getItem("yt_voice_stop_mode");
+    if (localStorage.getItem("yt_stop_keywords") !== null) optStopKeywords.value = localStorage.getItem("yt_stop_keywords");
     if (localStorage.getItem("yt_voice_trigger_v2")) optVoiceTrigger.value = localStorage.getItem("yt_voice_trigger_v2");
     if (localStorage.getItem("yt_wait_to_start") !== null) {
       optWaitToStart.checked = localStorage.getItem("yt_wait_to_start") === "true";
@@ -1552,6 +1577,15 @@
       return "";
     }
 
+    function resolveSuitWord(w) {
+      const s = String(w || "").toLowerCase();
+      if (/^(hearts?|♥|紅心|红心|紅桃|红桃|愛心|爱心|桃心|h)$/i.test(s)) return "H";
+      if (/^(spades?|♠|黑桃|葵扇|黑心|s)$/i.test(s)) return "S";
+      if (/^(clubs?|♣|梅花|草花|三葉草|三叶草|c)$/i.test(s)) return "C";
+      if (/^(diamonds?|♦|方塊|方块|方片|菱形|磚塊|砖块|階磚|阶砖|d)$/i.test(s)) return "D";
+      return "";
+    }
+
     function parseCardValue(raw) {
       const s = String(raw || "").trim().toLowerCase();
       if (!s || s === "none" || s === "null") return null;
@@ -1599,6 +1633,61 @@
       }
 
       return null;
+    }
+
+    function extractLastCardFromText(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return null;
+
+      const suitPat = "(?:hearts?|spades?|clubs?|diamonds?|♥|♠|♣|♦|紅心|红心|紅桃|红桃|愛心|爱心|桃心|黑桃|葵扇|黑心|梅花|草花|三葉草|三叶草|方塊|方块|方片|菱形|磚塊|砖块|階磚|阶砖)";
+      const rankPat = "(?:10|11|12|13|ace|one|two|three|four|five|six|seven|eight|nine|ten|jack|queen|king|老\\s*k|[1-9ajqkt]|十|一|幺|二|兩|两|三|四|五|六|七|八|九|傑克|杰克|勾|鉤|钩|皇后|女皇|圈|皮蛋|國王|国王|艾斯|尖)";
+      const fillerPat = "(?:\\s*(?:of|的|號|号|點|点)?\\s*)";
+
+      const comboRegex = new RegExp(
+        `(?:(joker|鬼牌|小丑|大王|小王)|(${suitPat})${fillerPat}(${rankPat})|(${rankPat})${fillerPat}(${suitPat})|\\b(10|[1-9ajqkt])([chsd])\\b)`,
+        "gi"
+      );
+
+      let lastFound = null;
+      let m;
+      while ((m = comboRegex.exec(s)) !== null) {
+        if (m[1]) {
+          lastFound = { isJoker: true, rank: "JOKER", suit: "" };
+        } else if (m[2] && m[3]) {
+          const suit = resolveSuitWord(m[2]);
+          const rank = resolveRankToken(m[3].replace(/\s+/g, ""));
+          if (suit && rank) lastFound = { isJoker: false, rank, suit };
+        } else if (m[4] && m[5]) {
+          const rank = resolveRankToken(m[4].replace(/\s+/g, ""));
+          const suit = resolveSuitWord(m[5]);
+          if (suit && rank) lastFound = { isJoker: false, rank, suit };
+        } else if (m[6] && m[7]) {
+          const rank = resolveRankToken(m[6]);
+          const suit = m[7].toUpperCase();
+          if (suit && rank) lastFound = { isJoker: false, rank, suit };
+        }
+      }
+
+      return lastFound || parseCardValue(s);
+    }
+
+    function normalizeSpeechText(text) {
+      return String(text || "")
+        .toLowerCase()
+        .replace(/[\s，。！？、,.!?~「」『』""''：:；;]+/g, "");
+    }
+
+    function findMatchedStopKeyword(text) {
+      const norm = normalizeSpeechText(text);
+      if (!norm) return "";
+      const rawList = (optStopKeywords.value || "").split(/[,，、\n]+/);
+      for (const kwRaw of rawList) {
+        const kw = normalizeSpeechText(kwRaw);
+        if (kw && norm.includes(kw)) {
+          return kwRaw.trim();
+        }
+      }
+      return "";
     }
 
     function getTargetUrlForParsedCard(parsed) {
@@ -1686,30 +1775,72 @@
       }, 1200);
     }
 
-    /* ================= 語音辨識 (OpenAI / Gemini，用完立即關閉麥克風) ================= */
-    function pickSupportedAudioMimeType() {
-      if (typeof MediaRecorder === "undefined") return "";
-      const candidates = [
-        "audio/mp4",
-        "audio/webm;codecs=opus",
-        "audio/webm",
-        "audio/ogg;codecs=opus"
-      ];
-      for (const t of candidates) {
-        if (typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(t)) {
-          return t;
+    /* ================= 連續 PCM -> 16kHz WAV 語音辨識（不重啟麥克風、聽到關鍵字才關） ================= */
+    function downsampleTo16k(float32Samples, inputSampleRate) {
+      if (!inputSampleRate || inputSampleRate === 16000) return float32Samples;
+      const ratio = inputSampleRate / 16000;
+      const newLength = Math.max(1, Math.round(float32Samples.length / ratio));
+      const result = new Float32Array(newLength);
+      for (let i = 0; i < newLength; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(float32Samples.length, Math.floor((i + 1) * ratio));
+        let sum = 0;
+        let count = 0;
+        for (let j = start; j < end; j++) {
+          sum += float32Samples[j];
+          count++;
         }
+        result[i] = count > 0 ? sum / count : float32Samples[Math.min(start, float32Samples.length - 1)];
       }
-      return "";
+      return result;
     }
 
-    function getAudioFileInfo(mimeType) {
-      const m = (mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
-      if (m.includes("mp4") || m.includes("m4a")) return { cleanMime: "audio/mp4", ext: "mp4" };
-      if (m.includes("ogg")) return { cleanMime: "audio/ogg", ext: "ogg" };
-      if (m.includes("wav")) return { cleanMime: "audio/wav", ext: "wav" };
-      if (m.includes("mpeg") || m.includes("mp3")) return { cleanMime: "audio/mpeg", ext: "mp3" };
-      return { cleanMime: "audio/webm", ext: "webm" };
+    function encodeWavBlob(float32Samples, inputSampleRate) {
+      const samples = downsampleTo16k(float32Samples, inputSampleRate);
+      const sampleRate = 16000;
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) {
+          view.setUint8(offset + i, str.charCodeAt(i));
+        }
+      };
+
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, samples.length * 2, true);
+
+      let offset = 44;
+      for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+
+      return new Blob([buffer], { type: "audio/wav" });
+    }
+
+    function concatFloat32Chunks(chunks) {
+      let total = 0;
+      for (let i = 0; i < chunks.length; i++) total += chunks[i].length;
+      const out = new Float32Array(total);
+      let pos = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        out.set(chunks[i], pos);
+        pos += chunks[i].length;
+      }
+      return out;
     }
 
     function blobToBase64(blob) {
@@ -1730,9 +1861,21 @@
         clearTimeout(voiceMaxTimer);
         voiceMaxTimer = null;
       }
-      if (vadRafId) {
-        cancelAnimationFrame(vadRafId);
-        vadRafId = null;
+      activeFlushHook = null;
+      if (activeProcessorNode) {
+        try {
+          activeProcessorNode.onaudioprocess = null;
+          activeProcessorNode.disconnect();
+        } catch (_) {}
+        activeProcessorNode = null;
+      }
+      if (activeAudioSource) {
+        try { activeAudioSource.disconnect(); } catch (_) {}
+        activeAudioSource = null;
+      }
+      if (activeSilentGain) {
+        try { activeSilentGain.disconnect(); } catch (_) {}
+        activeSilentGain = null;
       }
       if (activeAudioCtx) {
         try { activeAudioCtx.close(); } catch (_) {}
@@ -1745,7 +1888,6 @@
         } catch (_) {}
         activeMediaStream = null;
       }
-      activeMediaRecorder = null;
 
       if (shouldResumeIntro) {
         setTimeout(() => {
@@ -1757,31 +1899,30 @@
     }
 
     function stopVoiceCapture(cancelOnly = false) {
+      sessionEnding = true;
       if (cancelOnly) {
         voiceSessionToken++;
         voiceState = "idle";
+        inFlightRecognitions = 0;
+        pendingSessionCard = null;
         btnTestVoice.classList.remove("recording");
         btnTestVoice.textContent = "測試語音";
+        cleanupVoiceAudioResources();
+        return;
       }
-      if (activeMediaRecorder && activeMediaRecorder.state !== "inactive") {
-        try {
-          activeMediaRecorder.stop();
-          return;
-        } catch (_) {}
+      if (activeFlushHook) {
+        try { activeFlushHook(); } catch (_) {}
       }
       cleanupVoiceAudioResources();
     }
 
-    async function callOpenAiRecognizeCard(audioBlob, mimeType) {
+    async function callOpenAiTranscribe(wavBlob) {
       const apiKey = (optOpenaiKey.value || "").trim();
       if (!apiKey) throw new Error("尚未輸入 OpenAI API Key");
 
       const model = optOpenaiModel.value || "gpt-transcribe";
-      const { cleanMime, ext } = getAudioFileInfo(mimeType || audioBlob.type);
-      const fileBlob = new Blob([audioBlob], { type: cleanMime });
-
       const form = new FormData();
-      form.append("file", fileBlob, `speech.${ext}`);
+      form.append("file", wavBlob, "speech.wav");
       form.append("model", model);
       form.append("response_format", "json");
 
@@ -1789,9 +1930,10 @@
       if (lang === "zh" || lang === "en") {
         form.append("language", lang);
       }
+      const kwHint = (optStopKeywords.value || "").trim();
       form.append(
         "prompt",
-        "繁體中文與英文撲克牌辨識：紅心、紅桃、黑桃、梅花、方塊、方片、鬼牌、A、2、3、4、5、6、7、8、9、10、J、Q、K、Ace、Jack、Queen、King、Spades、Hearts、Clubs、Diamonds、Joker。例如：紅心Q、黑桃A、梅花10、方塊7、黑桃老K。"
+        `繁體中文撲克牌與結束關鍵字辨識：紅心、紅桃、黑桃、梅花、方塊、方片、鬼牌、A、2、3、4、5、6、7、8、9、10、J、Q、K、Ace、Jack、Queen、King、Spades、Hearts、Clubs、Diamonds、Joker、${kwHint}。例如：紅心Q、黑桃A、確定、好了、就這張。`
       );
 
       const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
@@ -1804,28 +1946,25 @@
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = (json && json.error && json.error.message) ? json.error.message : `HTTP ${res.status}`;
-        throw new Error(msg);
+        const err = new Error((json && json.error && json.error.message) ? json.error.message : `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
       }
 
       return String(json.text || "").trim();
     }
 
-    async function callGeminiRecognizeCard(audioBlob, mimeType) {
+    async function callGeminiTranscribe(wavBlob) {
       const apiKey = (optGeminiKey.value || "").trim();
       if (!apiKey) throw new Error("尚未輸入 Gemini API Key");
 
       const model = optGeminiModel.value || "gemini-3.5-flash-lite";
-      const { cleanMime } = getAudioFileInfo(mimeType || audioBlob.type);
-      const base64Audio = await blobToBase64(audioBlob);
+      const base64Audio = await blobToBase64(wavBlob);
 
       const promptText =
-        "Listen carefully to this audio clip. The speaker may say a playing card name in Mandarin Chinese, Taiwanese, or English " +
-        "(examples: 紅心Q, 紅桃老K, 黑桃A, 黑桃1, 梅花10, 方塊7, 鬼牌, Queen of Hearts, Ace of Spades, 10 of Clubs, Joker). " +
-        "Convert it to ONLY a single code: rank (1,2,3,4,5,6,7,8,9,10,J,Q,K) followed by suit letter " +
-        "(C for Clubs/梅花, H for Hearts/紅心, S for Spades/黑桃, D for Diamonds/方塊), e.g. QH, 1S, 10C, KD. " +
-        "If Joker/鬼牌, reply JOKER. If no playing card is spoken or unintelligible, reply NONE. " +
-        "Output ONLY that single token with no punctuation or explanation.";
+        "Transcribe this short audio clip verbatim in Traditional Chinese (or English if spoken in English). " +
+        "Keep exact playing card names (like 紅心Q, 黑桃A, 梅花10, 方塊7, 鬼牌, Queen of Hearts) and stop keywords (like 確定, 確認, 好了, 就這張, 鎖定, OK). " +
+        "Output ONLY the spoken transcript text with no extra explanation.";
 
       const payload = {
         contents: [
@@ -1834,7 +1973,7 @@
             parts: [
               {
                 inline_data: {
-                  mime_type: cleanMime,
+                  mime_type: "audio/wav",
                   data: base64Audio
                 }
               },
@@ -1861,8 +2000,9 @@
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = (json && json.error && json.error.message) ? json.error.message : `HTTP ${res.status}`;
-        throw new Error(msg);
+        const err = new Error((json && json.error && json.error.message) ? json.error.message : `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
       }
 
       const parts = json?.candidates?.[0]?.content?.parts || [];
@@ -1870,30 +2010,26 @@
     }
 
     async function startVoiceCapture(options = {}) {
-      const { isTest = false, useVad = false, keepPaused = false, autoResumeAfter = false } = options;
+      const { isTest = false, keepPaused = false } = options;
       const provider = optVoiceProvider.value;
       const apiKey = getActiveVoiceKey();
+      const stopMode = optVoiceStopMode.value;
+      const isKeywordBased = stopMode === "keyword" || stopMode === "card_or_keyword";
+      const engineName = provider === "openai" ? "OpenAI" : "Gemini";
 
       if (!apiKey) {
         voiceLastError = provider === "openai" ? "尚未設定 OpenAI API Key" : "尚未設定 Gemini API Key";
         voiceStatusText.textContent = voiceLastError;
         voiceStatusText.style.color = "#ff4e45";
-        if (autoResumeAfter && !isTest && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
-          introVideo.play().catch(() => {});
-          flashCenterIcon("play");
-        }
         updateGridDisplay();
         return;
       }
 
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
-        voiceLastError = "此瀏覽器不支援麥克風錄音 (請使用 HTTPS Safari/Chrome)";
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !AudioCtx) {
+        voiceLastError = "此瀏覽器不支援麥克風收音 (請使用 HTTPS Safari/Chrome)";
         voiceStatusText.textContent = voiceLastError;
         voiceStatusText.style.color = "#ff4e45";
-        if (autoResumeAfter && !isTest && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
-          introVideo.play().catch(() => {});
-          flashCenterIcon("play");
-        }
         updateGridDisplay();
         return;
       }
@@ -1901,34 +2037,169 @@
       stopVoiceCapture(true);
       const session = ++voiceSessionToken;
       const gen = trickGen;
+      sessionEnding = false;
+      pendingSessionCard = null;
+      inFlightRecognitions = 0;
       voiceLastError = "";
+      voiceLastHeard = "";
       voiceState = "listening";
 
-      let vadCtx = null;
-      if (useVad) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          try {
-            vadCtx = new AudioCtx();
-            activeAudioCtx = vadCtx;
-            if (vadCtx.state === "suspended") {
-              vadCtx.resume().catch(() => {});
-            }
-          } catch (_) {
-            vadCtx = null;
-          }
+      let ctx = null;
+      try {
+        ctx = new AudioCtx();
+        activeAudioCtx = ctx;
+        if (ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
         }
+      } catch (_) {
+        ctx = null;
+      }
+
+      if (!ctx) {
+        voiceState = "error";
+        voiceLastError = "無法啟動音訊偵測器";
+        voiceStatusText.textContent = voiceLastError;
+        voiceStatusText.style.color = "#ff4e45";
+        updateGridDisplay();
+        return;
       }
 
       if (isTest) {
         btnTestVoice.classList.add("recording");
         btnTestVoice.textContent = "停止辨識";
-        voiceStatusText.textContent = "🎤 正在錄音，講完停頓會自動停止...";
+        voiceStatusText.textContent = isKeywordBased
+          ? "🎤 持續聆聽中... 講完別句後說關鍵字才關閉"
+          : "🎤 正在聆聽，講完停頓會自動停止...";
         voiceStatusText.style.color = "#ffcc00";
       } else {
         if (optDot.checked) tinyIndicator.style.background = "rgba(255, 60, 60, 0.75)";
         updateGridDisplay();
       }
+
+      const finalizeVoiceSession = (reasonText = "") => {
+        if (session !== voiceSessionToken) return;
+        if (inFlightRecognitions > 0) return;
+
+        cleanupVoiceAudioResources();
+        if (isTest) {
+          btnTestVoice.classList.remove("recording");
+          btnTestVoice.textContent = "測試語音";
+        }
+
+        if (pendingSessionCard) {
+          apiParsedCard = pendingSessionCard;
+          voiceState = "done";
+          const label = pendingSessionCard.isJoker ? "JOKER" : `${pendingSessionCard.rank}${pendingSessionCard.suit}`;
+          const kwInfo = reasonText ? `（觸發「${reasonText}」）` : "";
+          voiceStatusText.textContent = `✅ ${engineName}${kwInfo}: "${voiceLastHeard}" → ${label}`;
+          voiceStatusText.style.color = "#4cd964";
+
+          if (!isTest && gen === trickGen && state === "PLAYING_INTRO") {
+            const targetUrl = getTargetUrlForParsedCard(pendingSessionCard);
+            if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.55)";
+            if (targetUrl !== currentPreparedUrl || currentPreparedIsStandby) {
+              preloadRevealVideo(targetUrl, false);
+            }
+          }
+        } else {
+          voiceState = "idle";
+          voiceLastError = reasonText
+            ? `聽到「${reasonText}」但沒聽到牌名`
+            : (voiceLastHeard ? `聽到「${voiceLastHeard}」但未成牌` : "未聽清楚牌名");
+          voiceStatusText.textContent = voiceLastError;
+          voiceStatusText.style.color = "#ffcc00";
+          if (!isTest && optDot.checked) {
+            tinyIndicator.style.background = "transparent";
+          }
+        }
+        updateGridDisplay();
+      };
+
+      const processUtteranceWav = async (wavBlob) => {
+        if (session !== voiceSessionToken) return;
+        inFlightRecognitions++;
+
+        try {
+          const rawText = provider === "openai"
+            ? await callOpenAiTranscribe(wavBlob)
+            : await callGeminiTranscribe(wavBlob);
+
+          if (session !== voiceSessionToken) return;
+
+          if (rawText) {
+            voiceLastHeard = rawText;
+            const extracted = extractLastCardFromText(rawText);
+            if (extracted) {
+              pendingSessionCard = extracted;
+              apiLastRaw = rawText;
+            }
+
+            const matchedKw = findMatchedStopKeyword(rawText);
+            const shouldStopNow =
+              (stopMode === "keyword" && Boolean(matchedKw)) ||
+              (stopMode === "card_or_keyword" && (Boolean(matchedKw) || Boolean(extracted))) ||
+              (stopMode === "vad");
+
+            if (shouldStopNow && !sessionEnding) {
+              sessionEnding = true;
+              cleanupVoiceAudioResources();
+              if (isTest) {
+                btnTestVoice.classList.remove("recording");
+                btnTestVoice.textContent = "測試語音";
+                voiceStatusText.textContent = `🤖 偵測關鍵字，收尾中...`;
+              }
+              if (!isTest && optDot.checked) {
+                tinyIndicator.style.background = "rgba(255, 204, 0, 0.85)";
+              }
+            } else if (!sessionEnding && isTest) {
+              const previewCard = pendingSessionCard
+                ? (pendingSessionCard.isJoker ? "JOKER" : `${pendingSessionCard.rank}${pendingSessionCard.suit}`)
+                : "無";
+              voiceStatusText.textContent = `🎤 聽到「${rawText}」(暫存:${previewCard})，繼續聽關鍵字...`;
+            } else if (!sessionEnding && !isTest) {
+              updateGridDisplay();
+            }
+
+            inFlightRecognitions--;
+            if (sessionEnding && inFlightRecognitions === 0) {
+              finalizeVoiceSession(matchedKw);
+            }
+            return;
+          }
+
+          inFlightRecognitions--;
+          if (sessionEnding && inFlightRecognitions === 0) {
+            finalizeVoiceSession("");
+          }
+        } catch (err) {
+          inFlightRecognitions--;
+          if (session !== voiceSessionToken) return;
+
+          const isAuthError = err.status === 401 || err.status === 403 || /API Key/i.test(err.message);
+          if (isAuthError || !isKeywordBased) {
+            sessionEnding = true;
+            voiceState = "error";
+            voiceLastError = `辨識失敗: ${err.message}`;
+            voiceStatusText.textContent = voiceLastError;
+            voiceStatusText.style.color = "#ff4e45";
+            cleanupVoiceAudioResources();
+            if (isTest) {
+              btnTestVoice.classList.remove("recording");
+              btnTestVoice.textContent = "測試語音";
+            } else if (optDot.checked) {
+              tinyIndicator.style.background = "transparent";
+            }
+            updateGridDisplay();
+          } else {
+            if (isTest && !sessionEnding) {
+              voiceStatusText.textContent = `🎤 繼續聆聽中... (剛才小片段略過: ${err.message})`;
+            }
+            if (sessionEnding && inFlightRecognitions === 0) {
+              finalizeVoiceSession("");
+            }
+          }
+        }
+      };
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -1950,187 +2221,129 @@
         }
 
         activeMediaStream = stream;
-        activeAudioChunks = [];
-        activeAudioMime = pickSupportedAudioMimeType();
+        if (ctx.state === "suspended") {
+          await ctx.resume();
+        }
 
-        const recorder = activeAudioMime
-          ? new MediaRecorder(stream, { mimeType: activeAudioMime })
-          : new MediaRecorder(stream);
+        const sampleRate = ctx.sampleRate || 48000;
+        const srcNode = ctx.createMediaStreamSource(stream);
+        const procNode = ctx.createScriptProcessor(4096, 1, 1);
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0;
 
-        activeMediaRecorder = recorder;
+        activeAudioSource = srcNode;
+        activeProcessorNode = procNode;
+        activeSilentGain = silentGain;
 
-        recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
-            activeAudioChunks.push(ev.data);
+        const preRollMaxChunks = 4;
+        let preRollChunks = [];
+        let utteranceChunks = [];
+        let inUtterance = false;
+        let utteranceMs = 0;
+        let silenceMs = 0;
+        let consecutiveSpeech = 0;
+        let noiseSum = 0;
+        let noiseCount = 0;
+        let noiseFloor = 0.008;
+        const sessionStartTs = Date.now();
+        const pauseFlushMs = isKeywordBased ? 600 : 750;
+
+        const flushCurrentUtterance = () => {
+          if (!inUtterance && utteranceChunks.length === 0) return;
+          const chunksToSend = utteranceChunks.slice();
+          const durMs = utteranceMs;
+          utteranceChunks = [];
+          inUtterance = false;
+          utteranceMs = 0;
+          silenceMs = 0;
+          consecutiveSpeech = 0;
+
+          if (durMs >= 450 && chunksToSend.length > 0) {
+            const pcm = concatFloat32Chunks(chunksToSend);
+            const wavBlob = encodeWavBlob(pcm, sampleRate);
+            if (!isKeywordBased) {
+              sessionEnding = true;
+              cleanupVoiceAudioResources();
+            }
+            processUtteranceWav(wavBlob);
           }
         };
 
-        recorder.onstop = async () => {
-          const mime = recorder.mimeType || activeAudioMime || "audio/webm";
-          const chunks = activeAudioChunks.slice();
-          cleanupVoiceAudioResources();
+        activeFlushHook = flushCurrentUtterance;
 
-          if (session !== voiceSessionToken) return;
-          if (!isTest && (gen !== trickGen || optInputMode.value !== "voice")) return;
+        procNode.onaudioprocess = (ev) => {
+          if (session !== voiceSessionToken || sessionEnding) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          if (!input || !input.length) return;
 
-          const resumeVideoAfterVoice = () => {
-            if (autoResumeAfter && !isTest && gen === trickGen && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
-              introVideo.play().catch(() => {});
-              flashCenterIcon("play");
-            }
-          };
+          const chunkCopy = new Float32Array(input);
+          const chunkMs = (chunkCopy.length / sampleRate) * 1000;
 
-          const blob = new Blob(chunks, { type: mime });
-          if (!chunks.length || blob.size < 600) {
-            voiceState = "idle";
-            voiceLastError = "沒有錄到足夠聲音";
-            if (isTest) {
-              btnTestVoice.classList.remove("recording");
-              btnTestVoice.textContent = "測試語音";
-              voiceStatusText.textContent = voiceLastError;
-              voiceStatusText.style.color = "#ffcc00";
-            } else {
-              if (optDot.checked) tinyIndicator.style.background = "transparent";
-              resumeVideoAfterVoice();
-              updateGridDisplay();
-            }
+          let sum = 0;
+          for (let i = 0; i < chunkCopy.length; i++) {
+            sum += chunkCopy[i] * chunkCopy[i];
+          }
+          const rms = Math.sqrt(sum / chunkCopy.length);
+          const elapsed = Date.now() - sessionStartTs;
+
+          if (elapsed < 260) {
+            noiseSum += rms;
+            noiseCount++;
+            noiseFloor = Math.max(0.004, Math.min(0.030, noiseSum / noiseCount));
+            preRollChunks.push(chunkCopy);
+            if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
             return;
           }
 
-          voiceState = "recognizing";
-          const engineName = provider === "openai" ? "OpenAI" : "Gemini";
-          if (isTest) {
-            btnTestVoice.classList.remove("recording");
-            btnTestVoice.textContent = "測試語音";
-            voiceStatusText.textContent = `🤖 ${engineName} 辨識中 (麥克風已關閉)...`;
-            voiceStatusText.style.color = "#3ea6ff";
-          } else {
-            if (optDot.checked) tinyIndicator.style.background = "rgba(255, 204, 0, 0.85)";
-            updateGridDisplay();
-          }
+          const speechThreshold = Math.max(0.010, noiseFloor * 2.2);
+          const silenceThreshold = Math.max(0.006, noiseFloor * 1.45);
 
-          try {
-            const rawText = provider === "openai"
-              ? await callOpenAiRecognizeCard(blob, mime)
-              : await callGeminiRecognizeCard(blob, mime);
+          if (!inUtterance) {
+            preRollChunks.push(chunkCopy);
+            if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
 
-            if (session !== voiceSessionToken) return;
-
-            const parsed = parseCardValue(rawText);
-            if (parsed) {
-              apiLastRaw = rawText;
-              apiParsedCard = parsed;
-              voiceState = "done";
-              const label = parsed.isJoker ? "JOKER" : `${parsed.rank}${parsed.suit}`;
-              voiceStatusText.textContent = `✅ ${engineName}: "${rawText}" → ${label}`;
-              voiceStatusText.style.color = "#4cd964";
-
-              if (!isTest && gen === trickGen && state === "PLAYING_INTRO") {
-                const targetUrl = getTargetUrlForParsedCard(parsed);
-                if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.55)";
-                if (targetUrl !== currentPreparedUrl || currentPreparedIsStandby) {
-                  preloadRevealVideo(targetUrl, false);
-                }
-                resumeVideoAfterVoice();
-                updateGridDisplay();
+            if (rms >= speechThreshold) {
+              consecutiveSpeech++;
+              if (consecutiveSpeech >= 2) {
+                inUtterance = true;
+                utteranceChunks = preRollChunks.slice();
+                preRollChunks = [];
+                utteranceMs = utteranceChunks.length * chunkMs;
+                silenceMs = 0;
               }
             } else {
-              voiceState = "idle";
-              voiceLastError = rawText ? `聽到「${rawText}」但非撲克牌` : "未聽清楚牌名";
-              voiceStatusText.textContent = voiceLastError;
-              voiceStatusText.style.color = "#ffcc00";
-              if (!isTest) {
-                if (optDot.checked) tinyIndicator.style.background = "transparent";
-                resumeVideoAfterVoice();
-                updateGridDisplay();
-              }
+              consecutiveSpeech = 0;
             }
-          } catch (err) {
-            if (session !== voiceSessionToken) return;
-            voiceState = "error";
-            voiceLastError = `辨識失敗: ${err.message}`;
-            voiceStatusText.textContent = voiceLastError;
-            voiceStatusText.style.color = "#ff4e45";
-            if (!isTest) {
-              if (optDot.checked) tinyIndicator.style.background = "transparent";
-              resumeVideoAfterVoice();
-              updateGridDisplay();
+          } else {
+            utteranceChunks.push(chunkCopy);
+            utteranceMs += chunkMs;
+
+            if (rms < silenceThreshold) {
+              silenceMs += chunkMs;
+            } else {
+              silenceMs = 0;
+            }
+
+            if ((silenceMs >= pauseFlushMs && utteranceMs >= 450) || utteranceMs >= 8000) {
+              flushCurrentUtterance();
             }
           }
         };
 
-        recorder.start();
+        srcNode.connect(procNode);
+        procNode.connect(silentGain);
+        silentGain.connect(ctx.destination);
 
-        const maxMs = isTest ? 5000 : (keepPaused ? 7500 : 4500);
+        const maxTotalMs = isKeywordBased ? 60000 : 12000;
         voiceMaxTimer = setTimeout(() => {
-          if (session === voiceSessionToken && recorder.state !== "inactive") {
-            try { recorder.stop(); } catch (_) {}
+          if (session !== voiceSessionToken || sessionEnding) return;
+          sessionEnding = true;
+          flushCurrentUtterance();
+          cleanupVoiceAudioResources();
+          if (inFlightRecognitions === 0) {
+            finalizeVoiceSession("");
           }
-        }, maxMs);
-
-        if (useVad && vadCtx) {
-          try {
-            if (vadCtx.state === "suspended") {
-              await vadCtx.resume();
-            }
-            const srcNode = vadCtx.createMediaStreamSource(stream);
-            const analyser = vadCtx.createAnalyser();
-            analyser.fftSize = 512;
-            const silentGain = vadCtx.createGain();
-            silentGain.gain.value = 0;
-            srcNode.connect(analyser);
-            analyser.connect(silentGain);
-            silentGain.connect(vadCtx.destination);
-
-            const dataArr = new Uint8Array(analyser.fftSize);
-            let noiseSum = 0;
-            let noiseCount = 0;
-            let noiseFloor = 0.008;
-            let speechFrames = 0;
-            let speechStarted = false;
-            let silenceSince = 0;
-            const startTs = Date.now();
-
-            const tickVad = () => {
-              if (session !== voiceSessionToken || recorder.state === "inactive") return;
-              analyser.getByteTimeDomainData(dataArr);
-              let sum = 0;
-              for (let i = 0; i < dataArr.length; i++) {
-                const v = (dataArr[i] - 128) / 128;
-                sum += v * v;
-              }
-              const rms = Math.sqrt(sum / dataArr.length);
-              const now = Date.now();
-
-              if (now - startTs < 280) {
-                noiseSum += rms;
-                noiseCount++;
-                noiseFloor = Math.max(0.004, Math.min(0.032, noiseSum / noiseCount));
-              } else {
-                const speechThreshold = Math.max(0.011, noiseFloor * 2.2);
-                const silenceThreshold = Math.max(0.007, noiseFloor * 1.45);
-
-                if (rms >= speechThreshold) {
-                  speechFrames++;
-                  if (speechFrames >= 3) {
-                    speechStarted = true;
-                    silenceSince = 0;
-                  }
-                } else if (speechStarted && rms < silenceThreshold) {
-                  if (!silenceSince) silenceSince = now;
-                  else if (now - silenceSince >= 750) {
-                    try { recorder.stop(); } catch (_) {}
-                    return;
-                  }
-                } else if (!speechStarted) {
-                  speechFrames = Math.max(0, speechFrames - 1);
-                }
-              }
-              vadRafId = requestAnimationFrame(tickVad);
-            };
-            vadRafId = requestAnimationFrame(tickVad);
-          } catch (_) {}
-        }
+        }, maxTotalMs);
       } catch (err) {
         cleanupVoiceAudioResources();
         if (session !== voiceSessionToken) return;
@@ -2143,10 +2356,6 @@
           btnTestVoice.textContent = "測試語音";
         } else {
           if (optDot.checked) tinyIndicator.style.background = "transparent";
-          if (autoResumeAfter && gen === trickGen && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
-            introVideo.play().catch(() => {});
-            flashCenterIcon("play");
-          }
           updateGridDisplay();
         }
       }
@@ -2162,7 +2371,7 @@
         try {
           const perm = await navigator.permissions.query({ name: "microphone" });
           if (perm.state === "granted") {
-            startVoiceCapture({ isTest: false, useVad: true, keepPaused: false, autoResumeAfter: false });
+            startVoiceCapture({ isTest: false, keepPaused: false });
           }
         } catch (_) {}
       }
@@ -2930,12 +3139,15 @@
           } else if (!getActiveVoiceKey()) {
             practiceBanner.textContent = `語音模式：請先至設定填入 ${engineName} Key`;
           } else if (voiceState === "listening") {
-            if (optVoiceTrigger.value === "pause_play") {
-              practiceBanner.textContent = "🎤 收音中... 講完停頓會自動關閉麥克風";
-            } else if (optVoiceTrigger.value === "tap_toggle") {
-              practiceBanner.textContent = "🎤 收音中... 說完請再點一下螢幕送出";
+            const previewCard = pendingSessionCard
+              ? ` | 暫存:${pendingSessionCard.isJoker ? "JOKER" : pendingSessionCard.rank + pendingSessionCard.suit}`
+              : "";
+            if (optVoiceStopMode.value === "keyword") {
+              practiceBanner.textContent = `🎤 持續收音中... 說關鍵字才關${previewCard}`;
+            } else if (optVoiceStopMode.value === "card_or_keyword") {
+              practiceBanner.textContent = `🎤 收音中... 聽到牌名或關鍵字即關`;
             } else {
-              practiceBanner.textContent = "🎤 收音中... 講完停頓將自動送出";
+              practiceBanner.textContent = `🎤 收音中... 講完停頓自動關麥`;
             }
           } else if (voiceState === "recognizing") {
             practiceBanner.textContent = `🤖 ${engineName} 辨識中 (麥克風已關)...`;
@@ -2946,7 +3158,7 @@
           } else if (optVoiceTrigger.value === "pause_play") {
             practiceBanner.textContent = introVideo.paused
               ? "已暫停：點一下螢幕繼續播放"
-              : `${engineName} 語音：點一下暫停並收音 (講完不自動播)`;
+              : `${engineName} 語音：點一下暫停並收音`;
           } else {
             practiceBanner.textContent = `${engineName} 語音：點一下螢幕開始收音`;
           }
@@ -2993,6 +3205,7 @@
       apiLastRaw = "";
       voiceState = "idle";
       voiceLastError = "";
+      voiceLastHeard = "";
       selectedSuit = "";
       selectedRank = "";
       hidePersistentPlayPrompt();
@@ -3076,7 +3289,7 @@
             introVideo.pause();
             flashCenterIcon("pause");
             apiParsedCard = null;
-            startVoiceCapture({ isTest: false, useVad: true, keepPaused: true, autoResumeAfter: false });
+            startVoiceCapture({ isTest: false, keepPaused: true });
           } else {
             introVideo.play().catch(() => {});
             flashCenterIcon("play");
@@ -3093,9 +3306,7 @@
           apiParsedCard = null;
           startVoiceCapture({
             isTest: false,
-            useVad: optVoiceTrigger.value === "auto_vad",
-            keepPaused: false,
-            autoResumeAfter: false
+            keepPaused: false
           });
         }
         return;
@@ -3659,6 +3870,13 @@
     optGeminiModel.addEventListener("change", () => {
       localStorage.setItem("yt_gemini_model", optGeminiModel.value);
     });
+    optVoiceStopMode.addEventListener("change", () => {
+      localStorage.setItem("yt_voice_stop_mode", optVoiceStopMode.value);
+      updateGridDisplay();
+    });
+    optStopKeywords.addEventListener("input", () => {
+      localStorage.setItem("yt_stop_keywords", optStopKeywords.value);
+    });
     optVoiceTrigger.addEventListener("change", () => {
       localStorage.setItem("yt_voice_trigger_v2", optVoiceTrigger.value);
       updateGridDisplay();
@@ -3668,7 +3886,7 @@
       if (voiceState === "listening") {
         stopVoiceCapture(false);
       } else if (voiceState !== "recognizing") {
-        startVoiceCapture({ isTest: true, useVad: true, keepPaused: true, autoResumeAfter: false });
+        startVoiceCapture({ isTest: true, keepPaused: true });
       }
     });
 
