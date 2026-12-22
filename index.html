@@ -1,16 +1,14 @@
-說得對！如果測試完把麥克風一直開著（`enabled = false`），iPhone 狀態列會一直亮著橘色錄音點，還會讓系統維持在通話模式導致影片聲音變小、正式表演穿幫。
+問題找到了！你按暫停後講完不會自己關閉與繼續播放，是因為：
+1. 上一版在 `pause_play`（按暫停收音）模式下**沒有開啟語音停頓自動偵測（`useVad: false`）**，所以它一直在等「你再點一下螢幕」才肯停止錄音並繼續播放。
+2. 另外也一併做了 Code Review，修正了 **iOS Safari 上 `AudioContext` 容易被 `await` 阻斷成 `suspended` 狀態** 以及 **門檻過高** 導致停頓偵測失靈的問題。
 
-我已經改回**「用完立刻徹底關閉麥克風」**的機制，並做過 Code Review 確認以下修正：
-
-### Code Review 修正重點
-1. **測試與錄音結束立刻釋放麥克風（`track.stop()`）**：
-   - 移除先前保留麥克風連線的做法，不論是按「測試語音」還是表演時收音，結束瞬間立刻執行 `tr.stop()` 徹底關閉硬體麥克風（橘點立刻消失、影片音量恢復正常）。
-2. **關閉麥克風瞬間的 iOS 播放保護**：
-   - iPhone 在 `tr.stop()` 切換回一般喇叭輸出時，偶爾會讓正在播的影片瞬間暫停；已在 `cleanupVoiceAudioResources()` 補上狀態檢查，若關閉麥克風前影片正在播放，會自動確保它繼續順暢播放。
-3. **避免無預警跳出權限視窗**：
-   - 切換模式或關閉後台時不再主動調用麥克風；只有你真的按暫停收音（或瀏覽器權限已設為「永遠允許」且選用自動偵測）時才會開啟麥克風。
-
-> 💡 **關於 iPhone 一直跳詢問框的解法**：請在 **Safari**（不要用 Messenger 內建瀏覽器，內建瀏覽器每次都會重問）打開網址後，點網址列左側的選項 → 網站設定 → **麥克風改為「允許」**，這樣既不會把麥克風一直開著，表演時按暫停也不會再跳任何提示框！
+### 這次修正的行為（按暫停 → 自動收音 → 講完自動續播轉場）
+1. **按一下螢幕（暫停）**：影片暫停並開啟麥克風收音，同時在點擊當下同步啟動 `AudioContext` 音量偵測（解決 iOS Safari 偵測不到聲音的 Bug）。
+2. **講完牌名停頓約 `0.75 秒`**：
+   - 自動偵測到講完話 → **立刻停止錄音並關閉硬體麥克風（橘點馬上消失）**。
+   - 馬上送給 OpenAI / Gemini 辨識並預載第二支影片。
+   - **自動恢復播放第一支影片**，接續播完進入黑色過場轉接第二支揭曉影片（完全不用再點第二下；若想提早手動按播放也一樣支援）。
+3. **後台「測試語音」按鈕**也同步加上自動停頓偵測，上台前可先實測「講完自動停止與辨識」的靈敏度。
 
 ---
 
@@ -998,7 +996,7 @@
         <div class="setting-item">
           <span>語音觸發方式</span>
           <select id="optVoiceTrigger">
-            <option value="pause_play" selected>按暫停收音 → 按播放送出 (推薦)</option>
+            <option value="pause_play" selected>按暫停收音 → 講完自動續播轉場</option>
             <option value="tap_toggle">邊播邊錄 (點開始 / 再點送出)</option>
             <option value="auto_vad">進場自動聽 + 停頓自動送出</option>
           </select>
@@ -1815,7 +1813,7 @@
     }
 
     async function startVoiceCapture(options = {}) {
-      const { isTest = false, useVad = false, keepPaused = false } = options;
+      const { isTest = false, useVad = false, keepPaused = false, autoResumeAfter = false } = options;
       const provider = optVoiceProvider.value;
       const apiKey = getActiveVoiceKey();
 
@@ -1823,6 +1821,10 @@
         voiceLastError = provider === "openai" ? "尚未設定 OpenAI API Key" : "尚未設定 Gemini API Key";
         voiceStatusText.textContent = voiceLastError;
         voiceStatusText.style.color = "#ff4e45";
+        if (autoResumeAfter && !isTest && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
+          introVideo.play().catch(() => {});
+          flashCenterIcon("play");
+        }
         updateGridDisplay();
         return;
       }
@@ -1831,6 +1833,10 @@
         voiceLastError = "此瀏覽器不支援麥克風錄音 (請使用 HTTPS Safari/Chrome)";
         voiceStatusText.textContent = voiceLastError;
         voiceStatusText.style.color = "#ff4e45";
+        if (autoResumeAfter && !isTest && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
+          introVideo.play().catch(() => {});
+          flashCenterIcon("play");
+        }
         updateGridDisplay();
         return;
       }
@@ -1841,10 +1847,27 @@
       voiceLastError = "";
       voiceState = "listening";
 
+      // 必須在 await getUserMedia 之前同步於點擊手勢內建立並啟動 AudioContext，否則 iOS Safari 會處於 suspended
+      let vadCtx = null;
+      if (useVad) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          try {
+            vadCtx = new AudioCtx();
+            activeAudioCtx = vadCtx;
+            if (vadCtx.state === "suspended") {
+              vadCtx.resume().catch(() => {});
+            }
+          } catch (_) {
+            vadCtx = null;
+          }
+        }
+      }
+
       if (isTest) {
         btnTestVoice.classList.add("recording");
         btnTestVoice.textContent = "停止辨識";
-        voiceStatusText.textContent = "🎤 正在錄音，請說出牌名...";
+        voiceStatusText.textContent = "🎤 正在錄音，講完停頓會自動停止...";
         voiceStatusText.style.color = "#ffcc00";
       } else {
         if (optDot.checked) tinyIndicator.style.background = "rgba(255, 60, 60, 0.75)";
@@ -1862,6 +1885,7 @@
 
         if (session !== voiceSessionToken || (!isTest && (gen !== trickGen || state !== "PLAYING_INTRO"))) {
           stream.getTracks().forEach((tr) => tr.stop());
+          cleanupVoiceAudioResources();
           return;
         }
 
@@ -1893,6 +1917,13 @@
           if (session !== voiceSessionToken) return;
           if (!isTest && (gen !== trickGen || optInputMode.value !== "voice")) return;
 
+          const resumeVideoAfterVoice = () => {
+            if (autoResumeAfter && !isTest && gen === trickGen && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
+              introVideo.play().catch(() => {});
+              flashCenterIcon("play");
+            }
+          };
+
           const blob = new Blob(chunks, { type: mime });
           if (!chunks.length || blob.size < 600) {
             voiceState = "idle";
@@ -1904,6 +1935,7 @@
               voiceStatusText.style.color = "#ffcc00";
             } else {
               if (optDot.checked) tinyIndicator.style.background = "transparent";
+              resumeVideoAfterVoice();
               updateGridDisplay();
             }
             return;
@@ -1943,6 +1975,7 @@
                 if (targetUrl !== currentPreparedUrl || currentPreparedIsStandby) {
                   preloadRevealVideo(targetUrl, false);
                 }
+                resumeVideoAfterVoice();
                 updateGridDisplay();
               }
             } else {
@@ -1952,6 +1985,7 @@
               voiceStatusText.style.color = "#ffcc00";
               if (!isTest) {
                 if (optDot.checked) tinyIndicator.style.background = "transparent";
+                resumeVideoAfterVoice();
                 updateGridDisplay();
               }
             }
@@ -1963,6 +1997,7 @@
             voiceStatusText.style.color = "#ff4e45";
             if (!isTest) {
               if (optDot.checked) tinyIndicator.style.background = "transparent";
+              resumeVideoAfterVoice();
               updateGridDisplay();
             }
           }
@@ -1970,55 +2005,75 @@
 
         recorder.start();
 
-        const maxMs = isTest ? 4500 : (keepPaused ? 12000 : 4500);
+        const maxMs = isTest ? 5000 : (keepPaused ? 7500 : 4500);
         voiceMaxTimer = setTimeout(() => {
           if (session === voiceSessionToken && recorder.state !== "inactive") {
             try { recorder.stop(); } catch (_) {}
           }
         }, maxMs);
 
-        if (useVad) {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx) {
-            try {
-              const ctx = new AudioCtx();
-              activeAudioCtx = ctx;
-              const srcNode = ctx.createMediaStreamSource(stream);
-              const analyser = ctx.createAnalyser();
-              analyser.fftSize = 512;
-              srcNode.connect(analyser);
-              const dataArr = new Uint8Array(analyser.fftSize);
+        if (useVad && vadCtx) {
+          try {
+            if (vadCtx.state === "suspended") {
+              await vadCtx.resume();
+            }
+            const srcNode = vadCtx.createMediaStreamSource(stream);
+            const analyser = vadCtx.createAnalyser();
+            analyser.fftSize = 512;
+            const silentGain = vadCtx.createGain();
+            silentGain.gain.value = 0;
+            srcNode.connect(analyser);
+            analyser.connect(silentGain);
+            silentGain.connect(vadCtx.destination);
 
-              let speechStarted = false;
-              let silenceSince = 0;
-              const startTs = Date.now();
+            const dataArr = new Uint8Array(analyser.fftSize);
+            let noiseSum = 0;
+            let noiseCount = 0;
+            let noiseFloor = 0.008;
+            let speechFrames = 0;
+            let speechStarted = false;
+            let silenceSince = 0;
+            const startTs = Date.now();
 
-              const tickVad = () => {
-                if (session !== voiceSessionToken || recorder.state === "inactive") return;
-                analyser.getByteTimeDomainData(dataArr);
-                let sum = 0;
-                for (let i = 0; i < dataArr.length; i++) {
-                  const v = (dataArr[i] - 128) / 128;
-                  sum += v * v;
-                }
-                const rms = Math.sqrt(sum / dataArr.length);
-                const now = Date.now();
+            const tickVad = () => {
+              if (session !== voiceSessionToken || recorder.state === "inactive") return;
+              analyser.getByteTimeDomainData(dataArr);
+              let sum = 0;
+              for (let i = 0; i < dataArr.length; i++) {
+                const v = (dataArr[i] - 128) / 128;
+                sum += v * v;
+              }
+              const rms = Math.sqrt(sum / dataArr.length);
+              const now = Date.now();
 
-                if (rms > 0.032) {
-                  speechStarted = true;
-                  silenceSince = 0;
-                } else if (speechStarted && now - startTs > 900) {
+              if (now - startTs < 280) {
+                noiseSum += rms;
+                noiseCount++;
+                noiseFloor = Math.max(0.004, Math.min(0.032, noiseSum / noiseCount));
+              } else {
+                const speechThreshold = Math.max(0.011, noiseFloor * 2.2);
+                const silenceThreshold = Math.max(0.007, noiseFloor * 1.45);
+
+                if (rms >= speechThreshold) {
+                  speechFrames++;
+                  if (speechFrames >= 3) {
+                    speechStarted = true;
+                    silenceSince = 0;
+                  }
+                } else if (speechStarted && rms < silenceThreshold) {
                   if (!silenceSince) silenceSince = now;
-                  else if (now - silenceSince >= 850) {
+                  else if (now - silenceSince >= 750) {
                     try { recorder.stop(); } catch (_) {}
                     return;
                   }
+                } else if (!speechStarted) {
+                  speechFrames = Math.max(0, speechFrames - 1);
                 }
-                vadRafId = requestAnimationFrame(tickVad);
-              };
+              }
               vadRafId = requestAnimationFrame(tickVad);
-            } catch (_) {}
-          }
+            };
+            vadRafId = requestAnimationFrame(tickVad);
+          } catch (_) {}
         }
       } catch (err) {
         cleanupVoiceAudioResources();
@@ -2032,6 +2087,10 @@
           btnTestVoice.textContent = "測試語音";
         } else {
           if (optDot.checked) tinyIndicator.style.background = "transparent";
+          if (autoResumeAfter && gen === trickGen && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended) {
+            introVideo.play().catch(() => {});
+            flashCenterIcon("play");
+          }
           updateGridDisplay();
         }
       }
@@ -2047,7 +2106,7 @@
         try {
           const perm = await navigator.permissions.query({ name: "microphone" });
           if (perm.state === "granted") {
-            startVoiceCapture({ isTest: false, useVad: true, keepPaused: false });
+            startVoiceCapture({ isTest: false, useVad: true, keepPaused: false, autoResumeAfter: false });
           }
         } catch (_) {}
       }
@@ -2790,7 +2849,7 @@
             practiceBanner.textContent = `語音模式：請先至設定填入 ${engineName} Key`;
           } else if (voiceState === "listening") {
             if (optVoiceTrigger.value === "pause_play") {
-              practiceBanner.textContent = "🎤 已暫停收音中... 說完點螢幕繼續播放";
+              practiceBanner.textContent = "🎤 收音中... 講完停頓自動續播轉場";
             } else if (optVoiceTrigger.value === "tap_toggle") {
               practiceBanner.textContent = "🎤 收音中... 說完請再點一下螢幕送出";
             } else {
@@ -2801,7 +2860,7 @@
           } else if (voiceLastError) {
             practiceBanner.textContent = `⚠️ ${voiceLastError} (點螢幕重試)`;
           } else if (optVoiceTrigger.value === "pause_play") {
-            practiceBanner.textContent = `${engineName} 語音：點一下暫停影片並開始收音`;
+            practiceBanner.textContent = `${engineName} 語音：點一下暫停並收音，講完自動續播`;
           } else {
             practiceBanner.textContent = `${engineName} 語音：點一下螢幕開始收音`;
           }
@@ -2924,7 +2983,7 @@
             introVideo.pause();
             flashCenterIcon("pause");
             apiParsedCard = null;
-            startVoiceCapture({ isTest: false, useVad: false, keepPaused: true });
+            startVoiceCapture({ isTest: false, useVad: true, keepPaused: true, autoResumeAfter: true });
           } else {
             introVideo.play().catch(() => {});
             flashCenterIcon("play");
@@ -2941,7 +3000,8 @@
           startVoiceCapture({
             isTest: false,
             useVad: optVoiceTrigger.value === "auto_vad",
-            keepPaused: false
+            keepPaused: false,
+            autoResumeAfter: false
           });
         }
         return;
@@ -3508,7 +3568,7 @@
       if (voiceState === "listening") {
         stopVoiceCapture(false);
       } else if (voiceState !== "recognizing") {
-        startVoiceCapture({ isTest: true, useVad: false, keepPaused: true });
+        startVoiceCapture({ isTest: true, useVad: true, keepPaused: true, autoResumeAfter: false });
       }
     });
 
