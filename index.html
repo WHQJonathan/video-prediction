@@ -1263,6 +1263,8 @@
     let activeFallbackRecorder = null;
     let activeFlushHook = null;
     let voiceMaxTimer = null;
+    let voiceStartDelayTimer = null;
+    let ctxWakeRetryTimer = null;
     let zeroAudioCheckTimer = null;
     let usingRecorderFallback = false;
     let voiceLastError = "";
@@ -1765,7 +1767,7 @@
       }, 1200);
     }
 
-    /* ================= 連續 PCM + Messenger MediaRecorder 保底雙引擎語音 ================= */
+    /* ================= 連續 PCM + iOS interrupted 喚醒 + MediaRecorder 保底 ================= */
     function pickSupportedAudioMimeType() {
       if (typeof MediaRecorder === "undefined") return "";
       const candidates = [
@@ -1872,6 +1874,14 @@
     }
 
     function cleanupVoiceAudioResources() {
+      if (voiceStartDelayTimer) {
+        clearTimeout(voiceStartDelayTimer);
+        voiceStartDelayTimer = null;
+      }
+      if (ctxWakeRetryTimer) {
+        clearTimeout(ctxWakeRetryTimer);
+        ctxWakeRetryTimer = null;
+      }
       if (voiceMaxTimer) {
         clearTimeout(voiceMaxTimer);
         voiceMaxTimer = null;
@@ -1897,7 +1907,10 @@
         activeSilentGain = null;
       }
       if (activeAudioCtx) {
-        try { activeAudioCtx.close(); } catch (_) {}
+        try {
+          activeAudioCtx.onstatechange = null;
+          activeAudioCtx.close();
+        } catch (_) {}
         activeAudioCtx = null;
       }
       activeFallbackRecorder = null;
@@ -1922,6 +1935,10 @@
 
     function stopVoiceCapture(cancelOnly = false) {
       sessionEnding = true;
+      if (voiceStartDelayTimer) {
+        clearTimeout(voiceStartDelayTimer);
+        voiceStartDelayTimer = null;
+      }
       if (cancelOnly) {
         voiceSessionToken++;
         voiceState = "idle";
@@ -2045,7 +2062,7 @@
     }
 
     async function startVoiceCapture(options = {}) {
-      const { isTest = false, keepPaused = false } = options;
+      const { isTest = false, keepPaused = false, settleDelayMs = 0 } = options;
       const provider = optVoiceProvider.value;
       const apiKey = getActiveVoiceKey();
       const stopMode = optVoiceStopMode.value;
@@ -2085,7 +2102,12 @@
         try {
           ctx = new AudioCtx();
           activeAudioCtx = ctx;
-          if (ctx.state === "suspended") {
+          ctx.onstatechange = () => {
+            if (session === voiceSessionToken && !sessionEnding && ctx && ctx.state !== "running") {
+              ctx.resume().catch(() => {});
+            }
+          };
+          if (ctx.state !== "running") {
             ctx.resume().catch(() => {});
           }
         } catch (_) {
@@ -2248,7 +2270,10 @@
           activeSilentGain = null;
         }
         if (activeAudioCtx) {
-          try { activeAudioCtx.close(); } catch (_) {}
+          try {
+            activeAudioCtx.onstatechange = null;
+            activeAudioCtx.close();
+          } catch (_) {}
           activeAudioCtx = null;
         }
         activeFlushHook = null;
@@ -2292,189 +2317,205 @@
         }
       };
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
-        });
-
-        if (session !== voiceSessionToken || (!isTest && (gen !== trickGen || state !== "PLAYING_INTRO"))) {
-          stream.getTracks().forEach((tr) => tr.stop());
-          cleanupVoiceAudioResources();
-          return;
-        }
-
-        if (!keepPaused && !isTest && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended && !introNeedsTap) {
-          introVideo.play().catch(() => {});
-        }
-
-        activeMediaStream = stream;
-
-        if (!ctx) {
-          switchToMediaRecorderFallback(stream);
-          return;
-        }
-
-        if (ctx.state === "suspended") {
-          await ctx.resume().catch(() => {});
-        }
-
-        const sampleRate = ctx.sampleRate || 48000;
-        const srcNode = ctx.createMediaStreamSource(stream);
-        const procNode = ctx.createScriptProcessor(4096, 1, 1);
-        const silentGain = ctx.createGain();
-        silentGain.gain.value = 0;
-
-        activeAudioSource = srcNode;
-        activeProcessorNode = procNode;
-        activeSilentGain = silentGain;
-
-        const preRollMaxChunks = 4;
-        let preRollChunks = [];
-        let utteranceChunks = [];
-        let inUtterance = false;
-        let utteranceMs = 0;
-        let silenceMs = 0;
-        let consecutiveSpeech = 0;
-        let noiseSum = 0;
-        let noiseCount = 0;
-        let noiseFloor = 0.006;
-        let maxObservedRms = 0;
-        let processCalls = 0;
-        const sessionStartTs = Date.now();
-        const pauseFlushMs = isKeywordBased ? 600 : 750;
-
-        const flushCurrentUtterance = () => {
-          if (!inUtterance && utteranceChunks.length === 0) return;
-          const chunksToSend = utteranceChunks.slice();
-          const durMs = utteranceMs;
-          utteranceChunks = [];
-          inUtterance = false;
-          utteranceMs = 0;
-          silenceMs = 0;
-          consecutiveSpeech = 0;
-
-          if (durMs >= 450 && chunksToSend.length > 0) {
-            const pcm = concatFloat32Chunks(chunksToSend);
-            const wavBlob = encodeWavBlob(pcm, sampleRate);
-            if (!isKeywordBased) {
-              sessionEnding = true;
-              cleanupVoiceAudioResources();
+      const beginMicPipeline = async () => {
+        if (session !== voiceSessionToken || sessionEnding) return;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
             }
-            processAudioClip(wavBlob, "audio/wav", !isKeywordBased);
-          }
-        };
+          });
 
-        activeFlushHook = flushCurrentUtterance;
-
-        procNode.onaudioprocess = (ev) => {
-          if (session !== voiceSessionToken || sessionEnding || usingRecorderFallback) return;
-          const input = ev.inputBuffer.getChannelData(0);
-          if (!input || !input.length) return;
-
-          processCalls++;
-          const chunkCopy = new Float32Array(input);
-          const chunkMs = (chunkCopy.length / sampleRate) * 1000;
-
-          let sum = 0;
-          for (let i = 0; i < chunkCopy.length; i++) {
-            sum += chunkCopy[i] * chunkCopy[i];
-          }
-          const rms = Math.sqrt(sum / chunkCopy.length);
-          if (rms > maxObservedRms) maxObservedRms = rms;
-
-          const elapsed = Date.now() - sessionStartTs;
-
-          // 前 180ms 先跳過按螢幕或影片剛暫停的餘音；180~450ms 取穩定底噪（上限鎖 0.012）
-          if (elapsed < 450) {
-            if (elapsed >= 180) {
-              noiseSum += rms;
-              noiseCount++;
-              noiseFloor = Math.max(0.003, Math.min(0.012, noiseSum / noiseCount));
-            }
-            preRollChunks.push(chunkCopy);
-            if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
+          if (session !== voiceSessionToken || sessionEnding || (!isTest && (gen !== trickGen || state !== "PLAYING_INTRO"))) {
+            stream.getTracks().forEach((tr) => tr.stop());
+            cleanupVoiceAudioResources();
             return;
           }
 
-          const speechThreshold = Math.min(0.022, Math.max(0.008, noiseFloor * 1.8));
-          const silenceThreshold = Math.max(0.005, speechThreshold * 0.65);
+          if (!keepPaused && !isTest && state === "PLAYING_INTRO" && introVideo.paused && !introVideo.ended && !introNeedsTap) {
+            introVideo.play().catch(() => {});
+          }
 
-          if (!inUtterance) {
-            preRollChunks.push(chunkCopy);
-            if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
+          activeMediaStream = stream;
 
-            if (rms >= speechThreshold) {
-              consecutiveSpeech++;
-              if (consecutiveSpeech >= 2) {
-                inUtterance = true;
-                utteranceChunks = preRollChunks.slice();
-                preRollChunks = [];
-                utteranceMs = utteranceChunks.length * chunkMs;
-                silenceMs = 0;
+          if (!ctx) {
+            switchToMediaRecorderFallback(stream);
+            return;
+          }
+
+          if (ctx.state !== "running") {
+            await ctx.resume().catch(() => {});
+          }
+
+          const sampleRate = ctx.sampleRate || 48000;
+          const srcNode = ctx.createMediaStreamSource(stream);
+          const procNode = ctx.createScriptProcessor(4096, 1, 1);
+          const silentGain = ctx.createGain();
+          silentGain.gain.value = 0;
+
+          activeAudioSource = srcNode;
+          activeProcessorNode = procNode;
+          activeSilentGain = silentGain;
+
+          const preRollMaxChunks = 4;
+          let preRollChunks = [];
+          let utteranceChunks = [];
+          let inUtterance = false;
+          let utteranceMs = 0;
+          let silenceMs = 0;
+          let consecutiveSpeech = 0;
+          let noiseSum = 0;
+          let noiseCount = 0;
+          let noiseFloor = 0.006;
+          let maxObservedRms = 0;
+          let processCalls = 0;
+          const sessionStartTs = Date.now();
+          const pauseFlushMs = isKeywordBased ? 600 : 750;
+
+          const flushCurrentUtterance = () => {
+            if (!inUtterance && utteranceChunks.length === 0) return;
+            const chunksToSend = utteranceChunks.slice();
+            const durMs = utteranceMs;
+            utteranceChunks = [];
+            inUtterance = false;
+            utteranceMs = 0;
+            silenceMs = 0;
+            consecutiveSpeech = 0;
+
+            if (durMs >= 450 && chunksToSend.length > 0) {
+              const pcm = concatFloat32Chunks(chunksToSend);
+              const wavBlob = encodeWavBlob(pcm, sampleRate);
+              if (!isKeywordBased) {
+                sessionEnding = true;
+                cleanupVoiceAudioResources();
+              }
+              processAudioClip(wavBlob, "audio/wav", !isKeywordBased);
+            }
+          };
+
+          activeFlushHook = flushCurrentUtterance;
+
+          procNode.onaudioprocess = (ev) => {
+            if (session !== voiceSessionToken || sessionEnding || usingRecorderFallback) return;
+            const input = ev.inputBuffer.getChannelData(0);
+            if (!input || !input.length) return;
+
+            processCalls++;
+            const chunkCopy = new Float32Array(input);
+            const chunkMs = (chunkCopy.length / sampleRate) * 1000;
+
+            let sum = 0;
+            for (let i = 0; i < chunkCopy.length; i++) {
+              sum += chunkCopy[i] * chunkCopy[i];
+            }
+            const rms = Math.sqrt(sum / chunkCopy.length);
+            if (rms > maxObservedRms) maxObservedRms = rms;
+
+            const elapsed = Date.now() - sessionStartTs;
+
+            if (elapsed < 450) {
+              if (elapsed >= 180) {
+                noiseSum += rms;
+                noiseCount++;
+                noiseFloor = Math.max(0.003, Math.min(0.012, noiseSum / noiseCount));
+              }
+              preRollChunks.push(chunkCopy);
+              if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
+              return;
+            }
+
+            const speechThreshold = Math.min(0.022, Math.max(0.008, noiseFloor * 1.8));
+            const silenceThreshold = Math.max(0.005, speechThreshold * 0.65);
+
+            if (!inUtterance) {
+              preRollChunks.push(chunkCopy);
+              if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
+
+              if (rms >= speechThreshold) {
+                consecutiveSpeech++;
+                if (consecutiveSpeech >= 2) {
+                  inUtterance = true;
+                  utteranceChunks = preRollChunks.slice();
+                  preRollChunks = [];
+                  utteranceMs = utteranceChunks.length * chunkMs;
+                  silenceMs = 0;
+                }
+              } else {
+                consecutiveSpeech = 0;
               }
             } else {
-              consecutiveSpeech = 0;
+              utteranceChunks.push(chunkCopy);
+              utteranceMs += chunkMs;
+
+              if (rms < silenceThreshold) {
+                silenceMs += chunkMs;
+              } else {
+                silenceMs = 0;
+              }
+
+              if ((silenceMs >= pauseFlushMs && utteranceMs >= 450) || utteranceMs >= 8000) {
+                flushCurrentUtterance();
+              }
             }
-          } else {
-            utteranceChunks.push(chunkCopy);
-            utteranceMs += chunkMs;
+          };
 
-            if (rms < silenceThreshold) {
-              silenceMs += chunkMs;
-            } else {
-              silenceMs = 0;
+          srcNode.connect(procNode);
+          procNode.connect(silentGain);
+          silentGain.connect(ctx.destination);
+
+          ctxWakeRetryTimer = setTimeout(() => {
+            if (session === voiceSessionToken && !sessionEnding && ctx && ctx.state !== "running") {
+              ctx.resume().catch(() => {});
             }
+          }, 650);
 
-            if ((silenceMs >= pauseFlushMs && utteranceMs >= 450) || utteranceMs >= 8000) {
-              flushCurrentUtterance();
+          zeroAudioCheckTimer = setTimeout(() => {
+            if (session !== voiceSessionToken || sessionEnding || usingRecorderFallback) return;
+            if (processCalls === 0 || maxObservedRms < 0.0001) {
+              switchToMediaRecorderFallback(stream);
             }
-          }
-        };
+          }, 1600);
 
-        srcNode.connect(procNode);
-        procNode.connect(silentGain);
-        silentGain.connect(ctx.destination);
-
-        // 若在 App 內建瀏覽器（如 Messenger）AudioContext 收不到任何波形，1.2 秒後自動切換 MediaRecorder 保底
-        zeroAudioCheckTimer = setTimeout(() => {
-          if (session !== voiceSessionToken || sessionEnding || usingRecorderFallback) return;
-          if (processCalls === 0 || maxObservedRms < 0.0001) {
-            switchToMediaRecorderFallback(stream);
-          }
-        }, 1200);
-
-        const maxTotalMs = isKeywordBased ? 60000 : 12000;
-        voiceMaxTimer = setTimeout(() => {
-          if (session !== voiceSessionToken || sessionEnding) return;
-          sessionEnding = true;
-          if (usingRecorderFallback && activeFallbackRecorder && activeFallbackRecorder.state !== "inactive") {
-            try { activeFallbackRecorder.stop(); } catch (_) {}
-            return;
-          }
-          flushCurrentUtterance();
+          const maxTotalMs = isKeywordBased ? 60000 : 12000;
+          voiceMaxTimer = setTimeout(() => {
+            if (session !== voiceSessionToken || sessionEnding) return;
+            sessionEnding = true;
+            if (usingRecorderFallback && activeFallbackRecorder && activeFallbackRecorder.state !== "inactive") {
+              try { activeFallbackRecorder.stop(); } catch (_) {}
+              return;
+            }
+            flushCurrentUtterance();
+            cleanupVoiceAudioResources();
+            if (inFlightRecognitions === 0) {
+              finalizeVoiceSession("");
+            }
+          }, maxTotalMs);
+        } catch (err) {
           cleanupVoiceAudioResources();
-          if (inFlightRecognitions === 0) {
-            finalizeVoiceSession("");
+          if (session !== voiceSessionToken) return;
+          voiceState = "error";
+          voiceLastError = `麥克風開啟失敗 (${err.message})`;
+          voiceStatusText.textContent = voiceLastError;
+          voiceStatusText.style.color = "#ff4e45";
+          if (isTest) {
+            btnTestVoice.classList.remove("recording");
+            btnTestVoice.textContent = "測試語音";
+          } else {
+            if (optDot.checked) tinyIndicator.style.background = "transparent";
+            updateGridDisplay();
           }
-        }, maxTotalMs);
-      } catch (err) {
-        cleanupVoiceAudioResources();
-        if (session !== voiceSessionToken) return;
-        voiceState = "error";
-        voiceLastError = `麥克風開啟失敗 (${err.message})`;
-        voiceStatusText.textContent = voiceLastError;
-        voiceStatusText.style.color = "#ff4e45";
-        if (isTest) {
-          btnTestVoice.classList.remove("recording");
-          btnTestVoice.textContent = "測試語音";
-        } else {
-          if (optDot.checked) tinyIndicator.style.background = "transparent";
-          updateGridDisplay();
         }
+      };
+
+      if (settleDelayMs > 0) {
+        voiceStartDelayTimer = setTimeout(() => {
+          voiceStartDelayTimer = null;
+          beginMicPipeline();
+        }, settleDelayMs);
+      } else {
+        beginMicPipeline();
       }
     }
 
@@ -2488,7 +2529,7 @@
         try {
           const perm = await navigator.permissions.query({ name: "microphone" });
           if (perm.state === "granted") {
-            startVoiceCapture({ isTest: false, keepPaused: false });
+            startVoiceCapture({ isTest: false, keepPaused: false, settleDelayMs: 0 });
           }
         } catch (_) {}
       }
@@ -3407,14 +3448,14 @@
       }
 
       if (optInputMode.value === "voice") {
-        unlockRevealInsideGesture();
         if (optVoiceTrigger.value === "pause_play") {
           if (!introVideo.paused && !introVideo.ended) {
             introVideo.pause();
             flashCenterIcon("pause");
             apiParsedCard = null;
-            startVoiceCapture({ isTest: false, keepPaused: true });
+            startVoiceCapture({ isTest: false, keepPaused: true, settleDelayMs: 180 });
           } else {
+            unlockRevealInsideGesture();
             introVideo.play().catch(() => {});
             flashCenterIcon("play");
             if (voiceState === "listening") {
@@ -3424,13 +3465,15 @@
           }
           return;
         }
+        unlockRevealInsideGesture();
         if (voiceState === "listening") {
           stopVoiceCapture(false);
         } else if (voiceState !== "recognizing") {
           apiParsedCard = null;
           startVoiceCapture({
             isTest: false,
-            keepPaused: false
+            keepPaused: false,
+            settleDelayMs: 0
           });
         }
         return;
@@ -4010,7 +4053,7 @@
       if (voiceState === "listening") {
         stopVoiceCapture(false);
       } else if (voiceState !== "recognizing") {
-        startVoiceCapture({ isTest: true, keepPaused: true });
+        startVoiceCapture({ isTest: true, keepPaused: true, settleDelayMs: 0 });
       }
     });
 
