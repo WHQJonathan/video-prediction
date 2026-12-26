@@ -1,23 +1,13 @@
-我做過完整 Code Review 後，找出為什麼「還沒講到關鍵字麥克風就先關掉」的根本原因，並徹底改寫了語音引擎架構：
+<!-- 已經將進度條調整成和真實 YouTube Shorts 一致的行為，並做好 Code Review：
 
-### 為什麼之前會提早關閉？（Code Review 抓出的根因）
-1. **反覆開關 `MediaRecorder` 產生過短碎片觸發錯誤**：
-   - 原本為了分段聽關鍵字，每停頓一下就會呼叫 `MediaRecorder.stop()` 再重新 `start()`。在 iPhone Safari 上這樣容易產生不到 0.1 秒的短音訊（例如點擊螢幕聲或呼吸聲），OpenAI API 會回傳 `400 Audio file is too short`，而原本的 `catch (err)` 一遇到錯誤就直接把整個錄音工作關掉（`sessionEnding = true`）。
-2. **`MediaRecorder` 在 iOS 反覆重啟不穩定**：
-   - 同一條麥克風串流反覆停止/重建 `MediaRecorder` 在部分手機上會掉幀或直接觸發 `inactive`。
-
-### 這次的根本解法（連續 PCM 音訊流 + 16kHz WAV 切片）
-1. **麥克風全程不斷線、不重啟**：
-   - 改用 `AudioContext` 連續接收麥克風原始音訊，並內建 **`340ms` 預錄緩衝（Pre-roll）**（不會切掉第一個字）與 **`170ms` 連續人聲確認**（過濾手指點螢幕的「喀」一聲）。
-   - 只有真正講出超過 `0.45 秒` 完整一句話並停頓 `0.6 秒` 時，才把那一句轉成標準 `16kHz Mono WAV` 送到 OpenAI / Gemini 檢查有沒有關鍵字，**麥克風本人完全不停止、持續待機聽下一句**（最長可持續聽 `60 秒`）。
-2. **聽到關鍵字才瞬間關麥**：
-   - 在 `聽到結束關鍵字才關` 模式下，前面不管講多少閒話、停頓幾次、甚至中途換牌，都會**一直保持收音**。
-   - 一旦偵測到結束關鍵字（如 `確定`、`好了`、`就這張`），立刻關閉麥克風硬體、鎖定**最後講到的那張牌**並預載影片，且**維持暫停等你按播放**。
-   - 即使單次網路小抖動也不會誤關麥克風（僅 API Key 錯誤才會中斷提示）。
+### 進度條調整內容
+- **平時播放時**：顯示極細的 **白色進度條**（`2.5px` 高、白色填充），且不顯示拖拉圓點。
+- **手指按住／拖拉時（`.dragging`）**：進度條加粗為 `6px` 並切換成 **紅色拖拉條（`#ff0033`）＋ 紅色圓點**。
+- **放開恢復播放時**：立即縮回極細的 **白色進度條**，紅色圓點隱藏（同時在 `resetTrickState()` 補上防呆清除拖拉狀態，避免異常中斷時卡在紅色狀態）。
 
 ---
 
-### 完整更新程式碼
+### 完整更新程式碼 -->
 
 ```html
 <!DOCTYPE html>
@@ -344,7 +334,7 @@
     .shorts-progress-touch {
       position: relative;
       width: 100%;
-      height: 20px;
+      height: 22px;
       display: flex;
       align-items: flex-end;
       padding-bottom: 4px;
@@ -354,38 +344,47 @@
 
     .shorts-progress-track {
       width: 100%;
-      height: 3px;
-      background: rgba(255, 255, 255, 0.28);
+      height: 2.5px;
+      background: rgba(255, 255, 255, 0.25);
       position: relative;
-      transition: height 0.1s ease;
+      transition: height 0.12s ease, background-color 0.12s ease;
     }
 
     .shorts-progress-touch.dragging .shorts-progress-track {
       height: 6px;
+      background: rgba(255, 255, 255, 0.35);
     }
 
     .shorts-progress-fill {
       position: relative;
       height: 100%;
       width: 0%;
+      background: rgba(255, 255, 255, 0.92);
+      transition: background-color 0.12s ease;
+    }
+
+    .shorts-progress-touch.dragging .shorts-progress-fill {
       background: var(--yt-red);
     }
 
     .shorts-progress-fill::after {
       content: "";
       position: absolute;
-      right: -5px;
+      right: -7px;
       top: 50%;
-      transform: translateY(-50%);
-      width: 10px;
-      height: 10px;
+      transform: translateY(-50%) scale(0);
+      width: 14px;
+      height: 14px;
       border-radius: 50%;
       background: var(--yt-red);
-      transition: transform 0.1s ease;
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.12s ease, opacity 0.12s ease;
     }
 
     .shorts-progress-touch.dragging .shorts-progress-fill::after {
-      transform: translateY(-50%) scale(1.5);
+      opacity: 1;
+      transform: translateY(-50%) scale(1);
     }
 
     .shorts-bottom-nav {
@@ -3187,6 +3186,9 @@
       trickGen++;
       singleSrcToken++;
       revealAttemptToken++;
+      isDraggingBar = false;
+      activeDragType = null;
+      progressContainer.classList.remove("dragging");
       clearVideoEffects();
       hideFreezeCanvas();
       revokeCurrentBlob();
