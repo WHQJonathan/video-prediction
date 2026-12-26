@@ -1,15 +1,3 @@
-<!-- 已經將進度條調整成和真實 YouTube Shorts 一致的行為，並做好 Code Review：
-
-### 進度條調整內容
-- **平時播放時**：顯示極細的 **白色進度條**（`2.5px` 高、白色填充），且不顯示拖拉圓點。
-- **手指按住／拖拉時（`.dragging`）**：進度條加粗為 `6px` 並切換成 **紅色拖拉條（`#ff0033`）＋ 紅色圓點**。
-- **放開恢復播放時**：立即縮回極細的 **白色進度條**，紅色圓點隱藏（同時在 `resetTrickState()` 補上防呆清除拖拉狀態，避免異常中斷時卡在紅色狀態）。
-
----
-
-### 完整更新程式碼 -->
-
-```html
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -1272,8 +1260,11 @@
     let activeAudioSource = null;
     let activeProcessorNode = null;
     let activeSilentGain = null;
+    let activeFallbackRecorder = null;
     let activeFlushHook = null;
     let voiceMaxTimer = null;
+    let zeroAudioCheckTimer = null;
+    let usingRecorderFallback = false;
     let voiceLastError = "";
     let voiceLastHeard = "";
     let sessionEnding = false;
@@ -1728,7 +1719,7 @@
           else if (data.data && data.data.value !== undefined && data.data.value !== null) rawVal = String(data.data.value);
         }
 
-        const parsed = parseCardValue(rawVal);
+        const parsed = extractLastCardFromText(rawVal);
         if (parsed) {
           apiLastRaw = rawVal;
           apiParsedCard = parsed;
@@ -1774,7 +1765,32 @@
       }, 1200);
     }
 
-    /* ================= 連續 PCM -> 16kHz WAV 語音辨識（不重啟麥克風、聽到關鍵字才關） ================= */
+    /* ================= 連續 PCM + Messenger MediaRecorder 保底雙引擎語音 ================= */
+    function pickSupportedAudioMimeType() {
+      if (typeof MediaRecorder === "undefined") return "";
+      const candidates = [
+        "audio/mp4",
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus"
+      ];
+      for (const t of candidates) {
+        if (typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(t)) {
+          return t;
+        }
+      }
+      return "";
+    }
+
+    function getAudioFileInfo(mimeType) {
+      const m = (mimeType || "audio/wav").split(";")[0].trim().toLowerCase();
+      if (m.includes("mp4") || m.includes("m4a")) return { cleanMime: "audio/mp4", ext: "mp4" };
+      if (m.includes("ogg")) return { cleanMime: "audio/ogg", ext: "ogg" };
+      if (m.includes("webm")) return { cleanMime: "audio/webm", ext: "webm" };
+      if (m.includes("mpeg") || m.includes("mp3")) return { cleanMime: "audio/mpeg", ext: "mp3" };
+      return { cleanMime: "audio/wav", ext: "wav" };
+    }
+
     function downsampleTo16k(float32Samples, inputSampleRate) {
       if (!inputSampleRate || inputSampleRate === 16000) return float32Samples;
       const ratio = inputSampleRate / 16000;
@@ -1860,6 +1876,10 @@
         clearTimeout(voiceMaxTimer);
         voiceMaxTimer = null;
       }
+      if (zeroAudioCheckTimer) {
+        clearTimeout(zeroAudioCheckTimer);
+        zeroAudioCheckTimer = null;
+      }
       activeFlushHook = null;
       if (activeProcessorNode) {
         try {
@@ -1880,6 +1900,9 @@
         try { activeAudioCtx.close(); } catch (_) {}
         activeAudioCtx = null;
       }
+      activeFallbackRecorder = null;
+      usingRecorderFallback = false;
+
       const shouldResumeIntro = state === "PLAYING_INTRO" && !introNeedsTap && optVoiceTrigger.value !== "pause_play" && !introVideo.paused && !introVideo.ended;
       if (activeMediaStream) {
         try {
@@ -1906,8 +1929,17 @@
         pendingSessionCard = null;
         btnTestVoice.classList.remove("recording");
         btnTestVoice.textContent = "測試語音";
+        if (activeFallbackRecorder && activeFallbackRecorder.state !== "inactive") {
+          try { activeFallbackRecorder.stop(); } catch (_) {}
+        }
         cleanupVoiceAudioResources();
         return;
+      }
+      if (usingRecorderFallback && activeFallbackRecorder && activeFallbackRecorder.state !== "inactive") {
+        try {
+          activeFallbackRecorder.stop();
+          return;
+        } catch (_) {}
       }
       if (activeFlushHook) {
         try { activeFlushHook(); } catch (_) {}
@@ -1915,13 +1947,16 @@
       cleanupVoiceAudioResources();
     }
 
-    async function callOpenAiTranscribe(wavBlob) {
+    async function callOpenAiTranscribe(audioBlob, mimeType = "audio/wav") {
       const apiKey = (optOpenaiKey.value || "").trim();
       if (!apiKey) throw new Error("尚未輸入 OpenAI API Key");
 
       const model = optOpenaiModel.value || "gpt-transcribe";
+      const { cleanMime, ext } = getAudioFileInfo(mimeType || audioBlob.type);
+      const fileBlob = new Blob([audioBlob], { type: cleanMime });
+
       const form = new FormData();
-      form.append("file", wavBlob, "speech.wav");
+      form.append("file", fileBlob, `speech.${ext}`);
       form.append("model", model);
       form.append("response_format", "json");
 
@@ -1953,12 +1988,13 @@
       return String(json.text || "").trim();
     }
 
-    async function callGeminiTranscribe(wavBlob) {
+    async function callGeminiTranscribe(audioBlob, mimeType = "audio/wav") {
       const apiKey = (optGeminiKey.value || "").trim();
       if (!apiKey) throw new Error("尚未輸入 Gemini API Key");
 
       const model = optGeminiModel.value || "gemini-3.5-flash-lite";
-      const base64Audio = await blobToBase64(wavBlob);
+      const { cleanMime } = getAudioFileInfo(mimeType || audioBlob.type);
+      const base64Audio = await blobToBase64(audioBlob);
 
       const promptText =
         "Transcribe this short audio clip verbatim in Traditional Chinese (or English if spoken in English). " +
@@ -1972,7 +2008,7 @@
             parts: [
               {
                 inline_data: {
-                  mime_type: "audio/wav",
+                  mime_type: cleanMime,
                   data: base64Audio
                 }
               },
@@ -2025,7 +2061,7 @@
       }
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !AudioCtx) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || (!AudioCtx && typeof MediaRecorder === "undefined")) {
         voiceLastError = "此瀏覽器不支援麥克風收音 (請使用 HTTPS Safari/Chrome)";
         voiceStatusText.textContent = voiceLastError;
         voiceStatusText.style.color = "#ff4e45";
@@ -2037,6 +2073,7 @@
       const session = ++voiceSessionToken;
       const gen = trickGen;
       sessionEnding = false;
+      usingRecorderFallback = false;
       pendingSessionCard = null;
       inFlightRecognitions = 0;
       voiceLastError = "";
@@ -2044,23 +2081,16 @@
       voiceState = "listening";
 
       let ctx = null;
-      try {
-        ctx = new AudioCtx();
-        activeAudioCtx = ctx;
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {});
+      if (AudioCtx) {
+        try {
+          ctx = new AudioCtx();
+          activeAudioCtx = ctx;
+          if (ctx.state === "suspended") {
+            ctx.resume().catch(() => {});
+          }
+        } catch (_) {
+          ctx = null;
         }
-      } catch (_) {
-        ctx = null;
-      }
-
-      if (!ctx) {
-        voiceState = "error";
-        voiceLastError = "無法啟動音訊偵測器";
-        voiceStatusText.textContent = voiceLastError;
-        voiceStatusText.style.color = "#ff4e45";
-        updateGridDisplay();
-        return;
       }
 
       if (isTest) {
@@ -2114,14 +2144,14 @@
         updateGridDisplay();
       };
 
-      const processUtteranceWav = async (wavBlob) => {
+      const processAudioClip = async (audioBlob, mimeType = "audio/wav", forceEndAfter = false) => {
         if (session !== voiceSessionToken) return;
         inFlightRecognitions++;
 
         try {
           const rawText = provider === "openai"
-            ? await callOpenAiTranscribe(wavBlob)
-            : await callGeminiTranscribe(wavBlob);
+            ? await callOpenAiTranscribe(audioBlob, mimeType)
+            : await callGeminiTranscribe(audioBlob, mimeType);
 
           if (session !== voiceSessionToken) return;
 
@@ -2135,6 +2165,7 @@
 
             const matchedKw = findMatchedStopKeyword(rawText);
             const shouldStopNow =
+              forceEndAfter ||
               (stopMode === "keyword" && Boolean(matchedKw)) ||
               (stopMode === "card_or_keyword" && (Boolean(matchedKw) || Boolean(extracted))) ||
               (stopMode === "vad");
@@ -2175,7 +2206,7 @@
           if (session !== voiceSessionToken) return;
 
           const isAuthError = err.status === 401 || err.status === 403 || /API Key/i.test(err.message);
-          if (isAuthError || !isKeywordBased) {
+          if (isAuthError || !isKeywordBased || forceEndAfter) {
             sessionEnding = true;
             voiceState = "error";
             voiceLastError = `辨識失敗: ${err.message}`;
@@ -2191,12 +2222,73 @@
             updateGridDisplay();
           } else {
             if (isTest && !sessionEnding) {
-              voiceStatusText.textContent = `🎤 繼續聆聽中... (剛才小片段略過: ${err.message})`;
+              voiceStatusText.textContent = `🎤 繼續聆聽中... (小片段略過: ${err.message})`;
             }
             if (sessionEnding && inFlightRecognitions === 0) {
               finalizeVoiceSession("");
             }
           }
+        }
+      };
+
+      const switchToMediaRecorderFallback = (stream) => {
+        if (session !== voiceSessionToken || sessionEnding || typeof MediaRecorder === "undefined") return;
+        usingRecorderFallback = true;
+
+        if (activeProcessorNode) {
+          try { activeProcessorNode.onaudioprocess = null; activeProcessorNode.disconnect(); } catch (_) {}
+          activeProcessorNode = null;
+        }
+        if (activeAudioSource) {
+          try { activeAudioSource.disconnect(); } catch (_) {}
+          activeAudioSource = null;
+        }
+        if (activeSilentGain) {
+          try { activeSilentGain.disconnect(); } catch (_) {}
+          activeSilentGain = null;
+        }
+        if (activeAudioCtx) {
+          try { activeAudioCtx.close(); } catch (_) {}
+          activeAudioCtx = null;
+        }
+        activeFlushHook = null;
+
+        const mime = pickSupportedAudioMimeType();
+        const chunks = [];
+        try {
+          const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+          activeFallbackRecorder = rec;
+          rec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+          rec.onstop = () => {
+            const actualMime = rec.mimeType || mime || "audio/mp4";
+            if (session !== voiceSessionToken) {
+              cleanupVoiceAudioResources();
+              return;
+            }
+            cleanupVoiceAudioResources();
+            if (chunks.length > 0) {
+              const blob = new Blob(chunks, { type: actualMime });
+              processAudioClip(blob, actualMime, true);
+            } else {
+              finalizeVoiceSession("");
+            }
+          };
+          rec.start();
+
+          if (isTest) {
+            voiceStatusText.textContent = "🎤 內建瀏覽器相容錄音中，講完請點「停止辨識」";
+          } else {
+            updateGridDisplay();
+          }
+        } catch (_) {
+          voiceState = "error";
+          voiceLastError = "此瀏覽器音訊受限，請改用 Safari / Chrome";
+          voiceStatusText.textContent = voiceLastError;
+          voiceStatusText.style.color = "#ff4e45";
+          cleanupVoiceAudioResources();
+          updateGridDisplay();
         }
       };
 
@@ -2220,8 +2312,14 @@
         }
 
         activeMediaStream = stream;
+
+        if (!ctx) {
+          switchToMediaRecorderFallback(stream);
+          return;
+        }
+
         if (ctx.state === "suspended") {
-          await ctx.resume();
+          await ctx.resume().catch(() => {});
         }
 
         const sampleRate = ctx.sampleRate || 48000;
@@ -2243,7 +2341,9 @@
         let consecutiveSpeech = 0;
         let noiseSum = 0;
         let noiseCount = 0;
-        let noiseFloor = 0.008;
+        let noiseFloor = 0.006;
+        let maxObservedRms = 0;
+        let processCalls = 0;
         const sessionStartTs = Date.now();
         const pauseFlushMs = isKeywordBased ? 600 : 750;
 
@@ -2264,17 +2364,18 @@
               sessionEnding = true;
               cleanupVoiceAudioResources();
             }
-            processUtteranceWav(wavBlob);
+            processAudioClip(wavBlob, "audio/wav", !isKeywordBased);
           }
         };
 
         activeFlushHook = flushCurrentUtterance;
 
         procNode.onaudioprocess = (ev) => {
-          if (session !== voiceSessionToken || sessionEnding) return;
+          if (session !== voiceSessionToken || sessionEnding || usingRecorderFallback) return;
           const input = ev.inputBuffer.getChannelData(0);
           if (!input || !input.length) return;
 
+          processCalls++;
           const chunkCopy = new Float32Array(input);
           const chunkMs = (chunkCopy.length / sampleRate) * 1000;
 
@@ -2283,19 +2384,24 @@
             sum += chunkCopy[i] * chunkCopy[i];
           }
           const rms = Math.sqrt(sum / chunkCopy.length);
+          if (rms > maxObservedRms) maxObservedRms = rms;
+
           const elapsed = Date.now() - sessionStartTs;
 
-          if (elapsed < 260) {
-            noiseSum += rms;
-            noiseCount++;
-            noiseFloor = Math.max(0.004, Math.min(0.030, noiseSum / noiseCount));
+          // 前 180ms 先跳過按螢幕或影片剛暫停的餘音；180~450ms 取穩定底噪（上限鎖 0.012）
+          if (elapsed < 450) {
+            if (elapsed >= 180) {
+              noiseSum += rms;
+              noiseCount++;
+              noiseFloor = Math.max(0.003, Math.min(0.012, noiseSum / noiseCount));
+            }
             preRollChunks.push(chunkCopy);
             if (preRollChunks.length > preRollMaxChunks) preRollChunks.shift();
             return;
           }
 
-          const speechThreshold = Math.max(0.010, noiseFloor * 2.2);
-          const silenceThreshold = Math.max(0.006, noiseFloor * 1.45);
+          const speechThreshold = Math.min(0.022, Math.max(0.008, noiseFloor * 1.8));
+          const silenceThreshold = Math.max(0.005, speechThreshold * 0.65);
 
           if (!inUtterance) {
             preRollChunks.push(chunkCopy);
@@ -2333,10 +2439,22 @@
         procNode.connect(silentGain);
         silentGain.connect(ctx.destination);
 
+        // 若在 App 內建瀏覽器（如 Messenger）AudioContext 收不到任何波形，1.2 秒後自動切換 MediaRecorder 保底
+        zeroAudioCheckTimer = setTimeout(() => {
+          if (session !== voiceSessionToken || sessionEnding || usingRecorderFallback) return;
+          if (processCalls === 0 || maxObservedRms < 0.0001) {
+            switchToMediaRecorderFallback(stream);
+          }
+        }, 1200);
+
         const maxTotalMs = isKeywordBased ? 60000 : 12000;
         voiceMaxTimer = setTimeout(() => {
           if (session !== voiceSessionToken || sessionEnding) return;
           sessionEnding = true;
+          if (usingRecorderFallback && activeFallbackRecorder && activeFallbackRecorder.state !== "inactive") {
+            try { activeFallbackRecorder.stop(); } catch (_) {}
+            return;
+          }
           flushCurrentUtterance();
           cleanupVoiceAudioResources();
           if (inFlightRecognitions === 0) {
@@ -3138,15 +3256,19 @@
           } else if (!getActiveVoiceKey()) {
             practiceBanner.textContent = `語音模式：請先至設定填入 ${engineName} Key`;
           } else if (voiceState === "listening") {
-            const previewCard = pendingSessionCard
-              ? ` | 暫存:${pendingSessionCard.isJoker ? "JOKER" : pendingSessionCard.rank + pendingSessionCard.suit}`
-              : "";
-            if (optVoiceStopMode.value === "keyword") {
-              practiceBanner.textContent = `🎤 持續收音中... 說關鍵字才關${previewCard}`;
-            } else if (optVoiceStopMode.value === "card_or_keyword") {
-              practiceBanner.textContent = `🎤 收音中... 聽到牌名或關鍵字即關`;
+            if (usingRecorderFallback) {
+              practiceBanner.textContent = "🎤 相容錄音中... 講完請點螢幕停止並播放";
             } else {
-              practiceBanner.textContent = `🎤 收音中... 講完停頓自動關麥`;
+              const previewCard = pendingSessionCard
+                ? ` | 暫存:${pendingSessionCard.isJoker ? "JOKER" : pendingSessionCard.rank + pendingSessionCard.suit}`
+                : "";
+              if (optVoiceStopMode.value === "keyword") {
+                practiceBanner.textContent = `🎤 持續收音中... 說關鍵字才關${previewCard}`;
+              } else if (optVoiceStopMode.value === "card_or_keyword") {
+                practiceBanner.textContent = `🎤 收音中... 聽到牌名或關鍵字即關`;
+              } else {
+                practiceBanner.textContent = `🎤 收音中... 講完停頓自動關麥`;
+              }
             }
           } else if (voiceState === "recognizing") {
             practiceBanner.textContent = `🤖 ${engineName} 辨識中 (麥克風已關)...`;
