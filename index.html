@@ -1,3 +1,14 @@
+<!-- 已經將過場轉場效果的預設值改為 **`無縫直切 (連續播放)`**，並同步更新了幾個細節（Code Review 確認）：
+
+1. **`optTransitionType` 預設改為 `cut`（無縫直切）**，並更換儲存鍵為 `yt_trans_type_v3`，確保你原本手機與新裝置都會立刻直接套用「無縫直切」預設值。
+2. **直切預啟動音訊不重疊**：第二支影片在提前 `0.25 秒` 預熱解碼時先將音量設為 `0`，等到畫面切過去、第一支影片暫停的同一幀才瞬間切回 `1`，避免兩支影片聲音重疊。
+3. **`牌面輸入方式` 仍維持預設 `遠端 API 自動讀取`**，其餘功能（白底進度條拖拉變紅、連續 PCM / 關鍵字停止語音、回到畫面等待按開始）完整保留。
+
+---
+
+### 完整更新程式碼
+
+```html -->
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -1071,8 +1082,8 @@
       <div class="setting-item">
         <span>過場轉場效果</span>
         <select id="optTransitionType">
-          <option value="black" selected>黑色過場 (先黑畫面再播下一部)</option>
-          <option value="cut">無縫直切 (連續播放)</option>
+          <option value="cut" selected>無縫直切 (連續播放)</option>
+          <option value="black">黑色過場 (先黑畫面再播下一部)</option>
           <option value="crossfade">柔順淡入淡出</option>
           <option value="blur">電影柔焦過場</option>
           <option value="zoom">微縮放魔法過場</option>
@@ -1311,7 +1322,7 @@
     if (localStorage.getItem("yt_handle")) optHandle.value = localStorage.getItem("yt_handle");
     if (localStorage.getItem("yt_caption")) optCaption.value = localStorage.getItem("yt_caption");
     if (localStorage.getItem("yt_joker")) optJokerName.value = localStorage.getItem("yt_joker");
-    if (localStorage.getItem("yt_trans_type_v2")) optTransitionType.value = localStorage.getItem("yt_trans_type_v2");
+    if (localStorage.getItem("yt_trans_type_v3")) optTransitionType.value = localStorage.getItem("yt_trans_type_v3");
     if (localStorage.getItem("yt_trans_speed")) optTransitionSpeed.value = localStorage.getItem("yt_trans_speed");
     if (localStorage.getItem("yt_nav_mode_v2")) optNavMode.value = localStorage.getItem("yt_nav_mode_v2");
     if (localStorage.getItem("yt_video_zoom_v2")) optVideoZoom.value = localStorage.getItem("yt_video_zoom_v2");
@@ -2868,7 +2879,7 @@
                   try { revealVideo.currentTime = 0; } catch (_) {}
                 }
                 revealVideo.muted = introVideo.muted;
-                try { revealVideo.volume = (optTransitionType.value === "cut") ? 1 : 0; } catch (_) {}
+                try { revealVideo.volume = 0; } catch (_) {}
                 revealVideo.style.visibility = "visible";
                 revealVideo.style.opacity = "0.001";
                 revealVideo.play().then(() => {
@@ -3883,7 +3894,7 @@
         try { revealVideo.currentTime = 0; } catch (_) {}
       }
       revealVideo.muted = introVideo.muted;
-      try { revealVideo.volume = optTransitionType.value === "cut" ? 1 : 0; } catch (_) {}
+      try { revealVideo.volume = 0; } catch (_) {}
       revealVideo.style.visibility = "visible";
       revealVideo.style.opacity = "0.001";
 
@@ -4091,7 +4102,7 @@
       localStorage.setItem("yt_video_zoom_v2", optVideoZoom.value);
       applyVideoFill();
     });
-    optTransitionType.addEventListener("change", () => localStorage.setItem("yt_trans_type_v2", optTransitionType.value));
+    optTransitionType.addEventListener("change", () => localStorage.setItem("yt_trans_type_v3", optTransitionType.value));
     optTransitionSpeed.addEventListener("change", () => localStorage.setItem("yt_trans_speed", optTransitionSpeed.value));
     optSuitLayout.addEventListener("change", updateGridDisplay);
     optEnableTen.addEventListener("change", updateGridDisplay);
