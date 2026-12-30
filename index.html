@@ -1,12 +1,15 @@
-<!-- 已經將過場轉場效果的預設值改為 **`無縫直切 (連續播放)`**，並同步更新了幾個細節（Code Review 確認）：
+<!-- 抓到原因了！之前把進度條和底部導覽列放進 `#bottomDock`（`z-index: 72`）後，它的層級比手勢觸控層 `#magicTouchLayer`（`z-index: 55`）還要高，所以**在手動盲點選牌時，點最下面「10」的區域被底部導覽列擋住了，觸控層完全收不到點擊事件**。
 
-1. **`optTransitionType` 預設改為 `cut`（無縫直切）**，並更換儲存鍵為 `yt_trans_type_v3`，確保你原本手機與新裝置都會立刻直接套用「無縫直切」預設值。
-2. **直切預啟動音訊不重疊**：第二支影片在提前 `0.25 秒` 預熱解碼時先將音量設為 `0`，等到畫面切過去、第一支影片暫停的同一幀才瞬間切回 `1`，避免兩支影片聲音重疊。
-3. **`牌面輸入方式` 仍維持預設 `遠端 API 自動讀取`**，其餘功能（白底進度條拖拉變紅、連續 PCM / 關鍵字停止語音、回到畫面等待按開始）完整保留。
+### 修正重點（Code Review）
+1. **選牌時讓底部導覽列退讓給觸控層**：
+   - 新增 `.shorts-app.selecting-card` 狀態：只要進入 `WAIT_SUIT` / `WAIT_RANK` 選牌階段，`#bottomDock`（進度條與底部膠囊列）立刻降為 `z-index: 40` 且 `pointer-events: none`，讓 `#magicTouchLayer`（`z-index: 55`）完整接管螢幕最底部的「10」區域。
+   - 選完進入播放揭曉（`REVEALING`）後自動恢復 `z-index: 72`，進度條拖拉功能完全不受影響。
+2. **精準對齊「10」觸控區與練習模式框線**：
+   - 將 `getTenZoneTop()` 調整為緊貼底部導覽列上緣再往上多留 `8px` 緩衝（隱藏底欄時為底部 `64px`），並讓 `gridTenBar` 高度與偵測座標完全一致，好按不漏點。
 
 ---
 
-### 完整更新程式碼
+### 完整更新版 Shorts 表演端程式碼（`index.html`）
 
 ```html -->
 <!DOCTYPE html>
@@ -455,6 +458,16 @@
     }
     .shorts-app.nav-hidden .shorts-bottom-nav {
       display: none;
+    }
+
+    /* 手動盲點選牌時讓底部導覽列讓出觸控權，確保最下方「10」可正常點擊 */
+    .shorts-app.selecting-card .shorts-bottom-dock {
+      z-index: 40 !important;
+      pointer-events: none !important;
+    }
+    .shorts-app.selecting-card .shorts-progress-touch,
+    .shorts-app.selecting-card .shorts-bottom-nav {
+      pointer-events: none !important;
     }
 
     #centerFeedback {
@@ -1574,9 +1587,9 @@
       if (t === "7" || t === "seven" || t === "七") return "7";
       if (t === "8" || t === "eight" || t === "八") return "8";
       if (t === "9" || t === "nine" || t === "九") return "9";
-      if (t === "11" || t === "j" || t === "jack" || t === "傑克" || t === "杰克" || t === "勾" || t === "鉤" || t === "钩") return "J";
-      if (t === "12" || t === "q" || t === "queen" || t === "皇后" || t === "女皇" || t === "圈" || t === "皮蛋") return "Q";
-      if (t === "13" || t === "k" || t === "king" || t === "老k" || t === "國王" || t === "国王") return "K";
+      if (t === "11" || t === "十一" || t === "j" || t === "jack" || t === "傑克" || t === "杰克" || t === "勾" || t === "鉤" || t === "钩") return "J";
+      if (t === "12" || t === "十二" || t === "q" || t === "queen" || t === "皇后" || t === "女皇" || t === "圈" || t === "皮蛋") return "Q";
+      if (t === "13" || t === "十三" || t === "k" || t === "king" || t === "老k" || t === "國王" || t === "国王") return "K";
       return "";
     }
 
@@ -1625,8 +1638,8 @@
         .replace(/老\s*k/gi, " k ")
         .replace(/(10|11|12|13|[1-9ajqkt])/gi, " $1 ")
         .replace(/(ten|ace|one|two|three|four|five|six|seven|eight|nine|jack|queen|king)/gi, " $1 ")
-        .replace(/(十|一|幺|二|兩|两|三|四|五|六|七|八|九|傑克|杰克|勾|鉤|钩|皇后|女皇|圈|皮蛋|國王|国王|艾斯|尖)/g, " $1 ")
-        .replace(/[^a-z0-9一幺二兩两三四五六七八九十傑克杰克勾鉤钩皇后女皇圈皮蛋國王国王艾斯尖]+/gi, " ")
+        .replace(/(十三|十二|十一|十|一|幺|二|兩|两|三|四|五|六|七|八|九|傑克|杰克|勾|鉤|钩|皇后|女皇|圈|皮蛋|國王|国王|艾斯|尖)/g, " $1 ")
+        .replace(/[^a-z0-9一幺二兩两三四五六七八九十十一十二十三傑克杰克勾鉤钩皇后女皇圈皮蛋國王国王艾斯尖]+/gi, " ")
         .trim();
 
       const tokens = cleaned.split(/\s+/);
@@ -1643,7 +1656,7 @@
       if (!s) return null;
 
       const suitPat = "(?:hearts?|spades?|clubs?|diamonds?|♥|♠|♣|♦|紅心|红心|紅桃|红桃|愛心|爱心|桃心|黑桃|葵扇|黑心|梅花|草花|三葉草|三叶草|方塊|方块|方片|菱形|磚塊|砖块|階磚|阶砖)";
-      const rankPat = "(?:10|11|12|13|ace|one|two|three|four|five|six|seven|eight|nine|ten|jack|queen|king|老\\s*k|[1-9ajqkt]|十|一|幺|二|兩|两|三|四|五|六|七|八|九|傑克|杰克|勾|鉤|钩|皇后|女皇|圈|皮蛋|國王|国王|艾斯|尖)";
+      const rankPat = "(?:10|11|12|13|ace|one|two|three|four|five|six|seven|eight|nine|ten|jack|queen|king|老\\s*k|[1-9ajqkt]|十三|十二|十一|十|一|幺|二|兩|两|三|四|五|六|七|八|九|傑克|杰克|勾|鉤|钩|皇后|女皇|圈|皮蛋|國王|国王|艾斯|尖)";
       const fillerPat = "(?:\\s*(?:of|的|號|号|點|点)?\\s*)";
 
       const comboRegex = new RegExp(
@@ -1995,7 +2008,7 @@
       const kwHint = (optStopKeywords.value || "").trim();
       form.append(
         "prompt",
-        `繁體中文撲克牌與結束關鍵字辨識：紅心、紅桃、黑桃、梅花、方塊、方片、鬼牌、A、2、3、4、5、6、7、8、9、10、J、Q、K、Ace、Jack、Queen、King、Spades、Hearts、Clubs、Diamonds、Joker、${kwHint}。例如：紅心Q、黑桃A、確定、好了、就這張。`
+        `繁體中文撲克牌與結束關鍵字辨識：紅心、紅桃、黑桃、梅花、方塊、方片、鬼牌、A、2、3、4、5、6、7、8、9、10、11、12、13、J、Q、K、十一、十二、十三、Ace、Jack、Queen、King、Spades、Hearts、Clubs、Diamonds、Joker、${kwHint}。`
       );
 
       const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
@@ -2026,7 +2039,7 @@
 
       const promptText =
         "Transcribe this short audio clip verbatim in Traditional Chinese (or English if spoken in English). " +
-        "Keep exact playing card names (like 紅心Q, 黑桃A, 梅花10, 方塊7, 鬼牌, Queen of Hearts) and stop keywords (like 確定, 確認, 好了, 就這張, 鎖定, OK). " +
+        "Keep exact playing card names (like 紅心Q, 黑桃十三, 黑桃13, 黑桃A, 梅花10, 方塊7, 鬼牌, Queen of Hearts) and stop keywords (like 確定, 確認, 好了, 就這張, 鎖定, OK). " +
         "Output ONLY the spoken transcript text with no extra explanation.";
 
       const payload = {
@@ -2253,12 +2266,11 @@
               tinyIndicator.style.background = "transparent";
             }
             updateGridDisplay();
+          } else if (sessionEnding) {
+            if (inFlightRecognitions === 0) finalizeVoiceSession("");
           } else {
             if (isTest && !sessionEnding) {
               voiceStatusText.textContent = `🎤 繼續聆聽中... (小片段略過: ${err.message})`;
-            }
-            if (sessionEnding && inFlightRecognitions === 0) {
-              finalizeVoiceSession("");
             }
           }
         }
@@ -3266,9 +3278,10 @@
 
     function getTenZoneTop() {
       if (optNavMode.value === "hidden") {
-        return window.innerHeight - 52;
+        return window.innerHeight - 64;
       }
-      return bottomNav.getBoundingClientRect().top;
+      const navRect = bottomNav.getBoundingClientRect();
+      return navRect.height > 0 ? (navRect.top - 8) : (window.innerHeight - 64);
     }
 
     function updateGridDisplay() {
@@ -3277,13 +3290,17 @@
       gridRank12.classList.remove("active-grid");
       gridTenBar.classList.remove("active-ten");
 
+      const isSelectingCard = (state === "WAIT_SUIT" || state === "WAIT_RANK");
+      shortsApp.classList.toggle("selecting-card", isSelectingCard);
+
       if (state === "REVEALING") {
         magicTouchLayer.style.display = "none";
         magicTouchLayer.classList.remove("practice-mode");
         return;
       }
 
-      const tenH = optNavMode.value === "hidden" ? 52 : Math.max(44, bottomNav.getBoundingClientRect().height);
+      const tenTop = getTenZoneTop();
+      const tenH = Math.max(52, Math.round(window.innerHeight - tenTop));
       gridTenBar.style.height = tenH + "px";
       magicTouchLayer.style.display = "flex";
 
@@ -4150,3 +4167,5 @@
   </script>
 </body>
 </html>
+
+
