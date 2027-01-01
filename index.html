@@ -1,17 +1,3 @@
-<!-- 抓到原因了！之前把進度條和底部導覽列放進 `#bottomDock`（`z-index: 72`）後，它的層級比手勢觸控層 `#magicTouchLayer`（`z-index: 55`）還要高，所以**在手動盲點選牌時，點最下面「10」的區域被底部導覽列擋住了，觸控層完全收不到點擊事件**。
-
-### 修正重點（Code Review）
-1. **選牌時讓底部導覽列退讓給觸控層**：
-   - 新增 `.shorts-app.selecting-card` 狀態：只要進入 `WAIT_SUIT` / `WAIT_RANK` 選牌階段，`#bottomDock`（進度條與底部膠囊列）立刻降為 `z-index: 40` 且 `pointer-events: none`，讓 `#magicTouchLayer`（`z-index: 55`）完整接管螢幕最底部的「10」區域。
-   - 選完進入播放揭曉（`REVEALING`）後自動恢復 `z-index: 72`，進度條拖拉功能完全不受影響。
-2. **精準對齊「10」觸控區與練習模式框線**：
-   - 將 `getTenZoneTop()` 調整為緊貼底部導覽列上緣再往上多留 `8px` 緩衝（隱藏底欄時為底部 `64px`），並讓 `gridTenBar` 高度與偵測座標完全一致，好按不漏點。
-
----
-
-### 完整更新版 Shorts 表演端程式碼（`index.html`）
-
-```html -->
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -78,7 +64,7 @@
       will-change: transform;
     }
 
-    video {
+    video.stage-video {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -89,8 +75,19 @@
       will-change: opacity, transform, filter;
     }
 
-    video.fit-contain {
+    video.stage-video.fit-contain {
       object-fit: contain;
+    }
+
+    #eyeCamVideo {
+      position: fixed;
+      left: -20px;
+      top: -20px;
+      width: 4px;
+      height: 4px;
+      opacity: 0.001;
+      pointer-events: none;
+      z-index: -1;
     }
 
     #introVideo {
@@ -460,7 +457,6 @@
       display: none;
     }
 
-    /* 手動盲點選牌時讓底部導覽列讓出觸控權，確保最下方「10」可正常點擊 */
     .shorts-app.selecting-card .shorts-bottom-dock {
       z-index: 40 !important;
       pointer-events: none !important;
@@ -723,7 +719,9 @@
     .group-header-right {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
 
     .mode-badge {
@@ -805,11 +803,13 @@
 </head>
 <body>
 
+  <video id="eyeCamVideo" playsinline webkit-playsinline muted></video>
+
   <div class="shorts-app nav-floating" id="shortsApp">
     <div class="shorts-stage" id="shortsStage">
       <div id="videoZoomWrap">
-        <video id="introVideo" playsinline webkit-playsinline preload="auto"></video>
-        <video id="revealVideo" playsinline webkit-playsinline preload="auto"></video>
+        <video id="introVideo" class="stage-video" playsinline webkit-playsinline preload="auto"></video>
+        <video id="revealVideo" class="stage-video" playsinline webkit-playsinline preload="auto"></video>
         <canvas id="freezeCanvas"></canvas>
         <div id="flashOverlay"></div>
       </div>
@@ -950,13 +950,56 @@
         <select id="optInputMode">
           <option value="api" selected>遠端 API 自動讀取</option>
           <option value="voice">語音辨識 (OpenAI / Gemini)</option>
+          <option value="eye_gaze">👁️ 方案 A：四方向眼動選牌</option>
+          <option value="eye_voice">👁️ 方案 B：眨眼觸發 OpenAI 語音</option>
           <option value="touch">螢幕盲點手動選牌</option>
         </select>
       </div>
 
+      <div class="section-group" id="eyeConfigGroup">
+        <div class="group-header">
+          <span>👁️ 眼動追蹤設定 (方案 A / B)</span>
+          <div class="group-header-right">
+            <span class="mode-badge" id="badgeEyeMode">未啟用</span>
+            <button class="btn-mini blue" id="btnUseEyeGaze" type="button">用方案A</button>
+            <button class="btn-mini blue" id="btnUseEyeVoice" type="button">用方案B</button>
+          </div>
+        </div>
+        <div class="setting-item">
+          <span>方案 A 注視停留時間</span>
+          <select id="optEyeDwellMs">
+            <option value="350">靈敏 (0.35 秒)</option>
+            <option value="500" selected>標準 (0.5 秒・推薦)</option>
+            <option value="750">穩重防誤觸 (0.75 秒)</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <span>方案 A 左右方向反轉</span>
+          <input type="checkbox" id="optEyeMirror" />
+        </div>
+        <div class="setting-item">
+          <span>方案 B 觸發語音手勢</span>
+          <select id="optEyeBlinkType">
+            <option value="long_blink" selected>刻意閉眼 0.5 秒 (最穩)</option>
+            <option value="double_blink">連眨兩下眼睛</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <span>方案 B 觸發時暫停影片</span>
+          <input type="checkbox" id="optEyeVoicePause" checked />
+        </div>
+        <div class="api-status-row">
+          <span id="eyeStatusText" style="color:#aaa;">開前鏡頭會亮綠燈，建議先授權與測試</span>
+          <div class="status-actions">
+            <button class="btn-mini" id="btnAuthCam" type="button">授權相機</button>
+            <button class="btn-mini" id="btnTestEye" type="button">測試眼動</button>
+          </div>
+        </div>
+      </div>
+
       <div class="section-group" id="voiceConfigGroup">
         <div class="group-header">
-          <span>🎤 語音辨識設定</span>
+          <span>🎤 語音辨識設定 (含方案 B)</span>
           <div class="group-header-right">
             <span class="mode-badge" id="badgeVoiceMode">未啟用</span>
             <button class="btn-mini blue" id="btnUseVoiceMode" type="button">改用此模式</button>
@@ -1168,6 +1211,13 @@
 
     const SUITS = ["C", "H", "S", "D"];
     const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "J", "Q", "K"];
+    const EYE_SUIT_DIRS = { left: "C", up: "H", right: "S", down: "D" };
+    const EYE_GROUP_DIRS = {
+      left: ["1", "2", "3", "4"],
+      up: ["5", "6", "7", "8"],
+      right: ["9", "10", "J", "Q"],
+      down: ["K", "K", "JOKER", "JOKER"]
+    };
 
     const shortsApp = document.getElementById("shortsApp");
     const shortsStage = document.getElementById("shortsStage");
@@ -1178,6 +1228,7 @@
     const shortsRightActions = document.getElementById("shortsRightActions");
     const introVideo = document.getElementById("introVideo");
     const revealVideo = document.getElementById("revealVideo");
+    const eyeCamVideo = document.getElementById("eyeCamVideo");
     const freezeCanvas = document.getElementById("freezeCanvas");
     const flashOverlay = document.getElementById("flashOverlay");
     const progressContainer = document.getElementById("progressContainer");
@@ -1201,6 +1252,18 @@
 
     const settingsModal = document.getElementById("settingsModal");
     const optInputMode = document.getElementById("optInputMode");
+    const eyeConfigGroup = document.getElementById("eyeConfigGroup");
+    const badgeEyeMode = document.getElementById("badgeEyeMode");
+    const btnUseEyeGaze = document.getElementById("btnUseEyeGaze");
+    const btnUseEyeVoice = document.getElementById("btnUseEyeVoice");
+    const optEyeDwellMs = document.getElementById("optEyeDwellMs");
+    const optEyeMirror = document.getElementById("optEyeMirror");
+    const optEyeBlinkType = document.getElementById("optEyeBlinkType");
+    const optEyeVoicePause = document.getElementById("optEyeVoicePause");
+    const eyeStatusText = document.getElementById("eyeStatusText");
+    const btnAuthCam = document.getElementById("btnAuthCam");
+    const btnTestEye = document.getElementById("btnTestEye");
+
     const apiConfigGroup = document.getElementById("apiConfigGroup");
     const voiceConfigGroup = document.getElementById("voiceConfigGroup");
     const badgeApiMode = document.getElementById("badgeApiMode");
@@ -1297,6 +1360,18 @@
     let pendingSessionCard = null;
     let inFlightRecognitions = 0;
 
+    let faceLandmarker = null;
+    let faceLandmarkerPromise = null;
+    let eyeTrackingActive = false;
+    let eyeSessionToken = 0;
+    let eyeCamStream = null;
+    let eyeRafId = null;
+    let eyeLastError = "";
+    let eyePhase = "idle"; // idle | WAIT_SUIT | WAIT_GROUP | WAIT_CARD | WAIT_BLINK | DONE
+    let eyeChosenSuit = "";
+    let eyeChosenGroup = null;
+    let eyeLastDirText = "";
+
     let selectedSuit = "";
     let selectedRank = "";
     let lastTapTime = 0;
@@ -1316,6 +1391,10 @@
     } else if (localStorage.getItem("yt_api_mode") !== null) {
       optInputMode.value = localStorage.getItem("yt_api_mode") === "true" ? "api" : "touch";
     }
+    if (localStorage.getItem("yt_eye_dwell")) optEyeDwellMs.value = localStorage.getItem("yt_eye_dwell");
+    if (localStorage.getItem("yt_eye_mirror") !== null) optEyeMirror.checked = localStorage.getItem("yt_eye_mirror") === "true";
+    if (localStorage.getItem("yt_eye_blink")) optEyeBlinkType.value = localStorage.getItem("yt_eye_blink");
+    if (localStorage.getItem("yt_eye_voice_pause") !== null) optEyeVoicePause.checked = localStorage.getItem("yt_eye_voice_pause") === "true";
     if (localStorage.getItem("yt_voice_provider")) optVoiceProvider.value = localStorage.getItem("yt_voice_provider");
     if (localStorage.getItem("yt_openai_key")) optOpenaiKey.value = localStorage.getItem("yt_openai_key");
     if (localStorage.getItem("yt_openai_model")) optOpenaiModel.value = localStorage.getItem("yt_openai_model");
@@ -1347,7 +1426,12 @@
     applyNavMode();
 
     function isAutoCardMode() {
-      return optInputMode.value === "api" || optInputMode.value === "voice";
+      const m = optInputMode.value;
+      return m === "api" || m === "voice" || m === "eye_gaze" || m === "eye_voice";
+    }
+
+    function isEyeMode() {
+      return optInputMode.value === "eye_gaze" || optInputMode.value === "eye_voice";
     }
 
     function syncVoiceProviderUI() {
@@ -1365,7 +1449,8 @@
     function syncInputModeUI() {
       const m = optInputMode.value;
       const isApi = m === "api";
-      const isVoice = m === "voice";
+      const isVoice = m === "voice" || m === "eye_voice";
+      const isEye = m === "eye_gaze" || m === "eye_voice";
 
       apiConfigGroup.classList.toggle("active-group", isApi);
       apiConfigGroup.classList.toggle("inactive-group", !isApi);
@@ -1375,9 +1460,16 @@
 
       voiceConfigGroup.classList.toggle("active-group", isVoice);
       voiceConfigGroup.classList.toggle("inactive-group", !isVoice);
-      badgeVoiceMode.textContent = isVoice ? "使用中" : "未啟用";
+      badgeVoiceMode.textContent = m === "eye_voice" ? "方案B使用" : (m === "voice" ? "使用中" : "未啟用");
       badgeVoiceMode.classList.toggle("on", isVoice);
-      btnUseVoiceMode.style.display = isVoice ? "none" : "inline-block";
+      btnUseVoiceMode.style.display = m === "voice" ? "none" : "inline-block";
+
+      eyeConfigGroup.classList.toggle("active-group", isEye);
+      eyeConfigGroup.classList.toggle("inactive-group", !isEye);
+      badgeEyeMode.textContent = m === "eye_gaze" ? "方案A使用" : (m === "eye_voice" ? "方案B使用" : "未啟用");
+      badgeEyeMode.classList.toggle("on", isEye);
+      btnUseEyeGaze.style.display = m === "eye_gaze" ? "none" : "inline-block";
+      btnUseEyeVoice.style.display = m === "eye_voice" ? "none" : "inline-block";
     }
 
     async function authorizeMicOnce() {
@@ -1390,11 +1482,7 @@
       voiceStatusText.style.color = "#ffcc00";
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
         });
         stream.getTracks().forEach((tr) => tr.stop());
         voiceLastError = "";
@@ -1409,20 +1497,51 @@
       }
     }
 
-    function setInputMode(nextMode, autoAuthorizeMic = false) {
+    async function authorizeCamOnce() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        eyeStatusText.textContent = "此瀏覽器不支援前鏡頭 (請用 HTTPS Safari/Chrome)";
+        eyeStatusText.style.color = "#ff4e45";
+        return false;
+      }
+      eyeStatusText.textContent = "正在取得前鏡頭授權...";
+      eyeStatusText.style.color = "#ffcc00";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
+        });
+        stream.getTracks().forEach((tr) => tr.stop());
+        eyeLastError = "";
+        eyeStatusText.textContent = "✅ 前鏡頭已授權 (已關閉待機)";
+        eyeStatusText.style.color = "#4cd964";
+        return true;
+      } catch (err) {
+        eyeLastError = `前鏡頭授權失敗 (${err.message})`;
+        eyeStatusText.textContent = eyeLastError;
+        eyeStatusText.style.color = "#ff4e45";
+        return false;
+      }
+    }
+
+    function setInputMode(nextMode, autoAuthorize = false) {
       optInputMode.value = nextMode;
       localStorage.setItem("yt_input_mode", nextMode);
       syncInputModeUI();
       stopApiPolling();
       stopVoiceCapture(true);
+      stopEyeTracking();
       if (state === "WAIT_SUIT" || state === "WAIT_RANK") {
         resetTrickState(optWaitToStart.checked);
       } else if (nextMode === "api") {
         startApiPolling();
       } else if (nextMode === "voice") {
         tinyIndicator.style.background = "transparent";
-        if (autoAuthorizeMic) {
-          authorizeMicOnce();
+        if (autoAuthorize) authorizeMicOnce();
+      } else if (nextMode === "eye_gaze" || nextMode === "eye_voice") {
+        tinyIndicator.style.background = "transparent";
+        if (autoAuthorize) {
+          authorizeCamOnce().then((ok) => {
+            if (ok && nextMode === "eye_voice") authorizeMicOnce();
+          });
         }
       } else if (state === "PLAYING_INTRO") {
         tinyIndicator.style.background = "transparent";
@@ -1432,10 +1551,316 @@
 
     function openSettingsModal() {
       stopVoiceCapture(true);
+      stopEyeTracking();
       stopApiPolling();
       introVideo.pause();
       revealVideo.pause();
       settingsModal.style.display = "flex";
+    }
+
+    /* ================= 眼動追蹤引擎 (MediaPipe Face Landmarker) ================= */
+    async function ensureFaceLandmarker() {
+      if (faceLandmarker) return faceLandmarker;
+      if (faceLandmarkerPromise) return faceLandmarkerPromise;
+
+      faceLandmarkerPromise = (async () => {
+        const visionMod = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/+esm");
+        const FilesetResolver = visionMod.FilesetResolver;
+        const FaceLandmarker = visionMod.FaceLandmarker;
+        const fileset = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm"
+        );
+        const modelUrl = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+        try {
+          faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "GPU" },
+            runningMode: "VIDEO",
+            numFaces: 1,
+            outputFaceBlendshapes: true
+          });
+        } catch (_) {
+          faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numFaces: 1,
+            outputFaceBlendshapes: true
+          });
+        }
+        return faceLandmarker;
+      })();
+
+      try {
+        return await faceLandmarkerPromise;
+      } catch (err) {
+        faceLandmarkerPromise = null;
+        throw err;
+      }
+    }
+
+    function stopEyeTracking() {
+      eyeSessionToken++;
+      eyeTrackingActive = false;
+      if (eyeRafId) {
+        cancelAnimationFrame(eyeRafId);
+        eyeRafId = null;
+      }
+      if (eyeCamStream) {
+        try { eyeCamStream.getTracks().forEach((tr) => tr.stop()); } catch (_) {}
+        eyeCamStream = null;
+      }
+      try {
+        eyeCamVideo.pause();
+        eyeCamVideo.srcObject = null;
+      } catch (_) {}
+      btnTestEye.classList.remove("recording");
+      btnTestEye.textContent = "測試眼動";
+    }
+
+    function extractEyeSignals(blendshapes) {
+      if (!blendshapes || !blendshapes.length || !blendshapes[0].categories) return null;
+      const map = {};
+      for (const c of blendshapes[0].categories) {
+        map[c.categoryName] = c.score;
+      }
+
+      const blinkScore = ((map.eyeBlinkLeft || 0) + (map.eyeBlinkRight || 0)) / 2;
+      let leftScore = ((map.eyeLookOutLeft || 0) + (map.eyeLookInRight || 0)) / 2;
+      let rightScore = ((map.eyeLookInLeft || 0) + (map.eyeLookOutRight || 0)) / 2;
+      if (optEyeMirror.checked) {
+        const tmp = leftScore;
+        leftScore = rightScore;
+        rightScore = tmp;
+      }
+      const upScore = ((map.eyeLookUpLeft || 0) + (map.eyeLookUpRight || 0)) / 2;
+      const downScore = ((map.eyeLookDownLeft || 0) + (map.eyeLookDownRight || 0)) / 2;
+
+      let dir = "center";
+      const candidates = [
+        { k: "left", v: leftScore, opp: rightScore, th: 0.34 },
+        { k: "right", v: rightScore, opp: leftScore, th: 0.34 },
+        { k: "up", v: upScore, opp: downScore, th: 0.34 },
+        { k: "down", v: downScore, opp: upScore, th: 0.32 }
+      ];
+      candidates.sort((a, b) => b.v - a.v);
+      const top = candidates[0];
+      if (top.v >= top.th && top.v - top.opp >= 0.10 && blinkScore < 0.45) {
+        dir = top.k;
+      }
+
+      return { blinkScore, dir, leftScore, rightScore, upScore, downScore };
+    }
+
+    async function startEyeTracking(options = {}) {
+      const { isTest = false, mode = optInputMode.value } = options;
+      if (!isTest && mode !== "eye_gaze" && mode !== "eye_voice") return;
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        eyeLastError = "此瀏覽器不支援前鏡頭 (請用 HTTPS Safari/Chrome)";
+        eyeStatusText.textContent = eyeLastError;
+        eyeStatusText.style.color = "#ff4e45";
+        updateGridDisplay();
+        return;
+      }
+
+      stopEyeTracking();
+      const session = ++eyeSessionToken;
+      const gen = trickGen;
+      eyeTrackingActive = true;
+      eyeLastError = "";
+      eyeLastDirText = "";
+      eyeChosenSuit = "";
+      eyeChosenGroup = null;
+      eyePhase = mode === "eye_voice" ? "WAIT_BLINK" : "WAIT_SUIT";
+
+      if (isTest) {
+        btnTestEye.classList.add("recording");
+        btnTestEye.textContent = "停止測試";
+        eyeStatusText.textContent = "正在載入眼動模型 (首次約 2 秒)...";
+        eyeStatusText.style.color = "#ffcc00";
+      } else {
+        if (optDot.checked) tinyIndicator.style.background = "rgba(62, 166, 255, 0.75)";
+        updateGridDisplay();
+      }
+
+      try {
+        const [landmarker, stream] = await Promise.all([
+          ensureFaceLandmarker(),
+          navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } }
+          })
+        ]);
+
+        if (session !== eyeSessionToken || (!isTest && (gen !== trickGen || state !== "PLAYING_INTRO"))) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
+
+        eyeCamStream = stream;
+        eyeCamVideo.srcObject = stream;
+        await eyeCamVideo.play().catch(() => {});
+
+        const dwellMs = parseInt(optEyeDwellMs.value, 10) || 500;
+        let lastDetectAt = 0;
+        let lastVideoTime = -1;
+
+        let holdDir = "";
+        let holdStartAt = 0;
+        let needNeutralReset = false;
+        let neutralSince = 0;
+
+        let blinkClosedAt = 0;
+        let blinkWasClosed = false;
+        let blinkCount = 0;
+        let lastBlinkEndAt = 0;
+
+        const dirLabelMap = { left: "⬅️ 左", up: "⬆️ 上", right: "➡️ 右", down: "⬇️ 下", center: "⏺️ 中" };
+
+        const loopEye = () => {
+          if (session !== eyeSessionToken || !eyeTrackingActive) return;
+
+          const now = performance.now();
+          if (now - lastDetectAt >= 65 && eyeCamVideo.readyState >= 2 && eyeCamVideo.videoWidth > 0) {
+            const vTime = eyeCamVideo.currentTime;
+            if (vTime !== lastVideoTime) {
+              lastVideoTime = vTime;
+              lastDetectAt = now;
+              try {
+                const res = landmarker.detectForVideo(eyeCamVideo, now);
+                const sig = extractEyeSignals(res.faceBlendshapes);
+
+                if (sig) {
+                  const isClosed = sig.blinkScore >= 0.56;
+
+                  if (isTest) {
+                    const stateStr = isClosed ? "😌 閉眼" : (dirLabelMap[sig.dir] || "⏺️ 中");
+                    eyeStatusText.textContent = `即時偵測：${stateStr}（閉眼:${sig.blinkScore.toFixed(2)}）`;
+                    eyeStatusText.style.color = "#4cd964";
+                  }
+
+                  if (!isTest && mode === "eye_voice" && eyePhase === "WAIT_BLINK") {
+                    const blinkType = optEyeBlinkType.value;
+                    if (isClosed) {
+                      if (!blinkWasClosed) {
+                        blinkWasClosed = true;
+                        blinkClosedAt = now;
+                      }
+                      if (blinkType === "long_blink" && now - blinkClosedAt >= 480) {
+                        eyePhase = "DONE";
+                        stopEyeTracking();
+                        if (optEyeVoicePause.checked && !introVideo.paused && !introVideo.ended) {
+                          introVideo.pause();
+                          flashCenterIcon("pause");
+                        }
+                        apiParsedCard = null;
+                        startVoiceCapture({
+                          isTest: false,
+                          keepPaused: optEyeVoicePause.checked,
+                          settleDelayMs: 180
+                        });
+                        return;
+                      }
+                    } else if (blinkWasClosed) {
+                      const closedDur = now - blinkClosedAt;
+                      blinkWasClosed = false;
+                      if (blinkType === "double_blink" && closedDur >= 50 && closedDur <= 420) {
+                        if (now - lastBlinkEndAt <= 950) {
+                          blinkCount++;
+                        } else {
+                          blinkCount = 1;
+                        }
+                        lastBlinkEndAt = now;
+                        if (blinkCount >= 2) {
+                          eyePhase = "DONE";
+                          stopEyeTracking();
+                          if (optEyeVoicePause.checked && !introVideo.paused && !introVideo.ended) {
+                            introVideo.pause();
+                            flashCenterIcon("pause");
+                          }
+                          apiParsedCard = null;
+                          startVoiceCapture({
+                            isTest: false,
+                            keepPaused: optEyeVoicePause.checked,
+                            settleDelayMs: 180
+                          });
+                          return;
+                        }
+                      }
+                    }
+                  } else if (!isTest && mode === "eye_gaze" && (eyePhase === "WAIT_SUIT" || eyePhase === "WAIT_GROUP" || eyePhase === "WAIT_CARD")) {
+                    if (needNeutralReset) {
+                      if (sig.dir === "center" && !isClosed) {
+                        if (!neutralSince) neutralSince = now;
+                        else if (now - neutralSince >= 180) {
+                          needNeutralReset = false;
+                          neutralSince = 0;
+                        }
+                      } else {
+                        neutralSince = 0;
+                      }
+                    } else if (sig.dir !== "center") {
+                      if (sig.dir !== holdDir) {
+                        holdDir = sig.dir;
+                        holdStartAt = now;
+                      } else if (now - holdStartAt >= dwellMs) {
+                        const pickedDir = holdDir;
+                        holdDir = "";
+                        holdStartAt = 0;
+                        needNeutralReset = true;
+                        neutralSince = 0;
+                        eyeLastDirText = dirLabelMap[pickedDir] || pickedDir;
+
+                        if (eyePhase === "WAIT_SUIT") {
+                          eyeChosenSuit = EYE_SUIT_DIRS[pickedDir];
+                          eyePhase = "WAIT_GROUP";
+                          if (navigator.vibrate) navigator.vibrate(25);
+                          updateGridDisplay();
+                        } else if (eyePhase === "WAIT_GROUP") {
+                          eyeChosenGroup = EYE_GROUP_DIRS[pickedDir];
+                          eyePhase = "WAIT_CARD";
+                          if (navigator.vibrate) navigator.vibrate(25);
+                          updateGridDisplay();
+                        } else if (eyePhase === "WAIT_CARD") {
+                          const idxMap = { left: 0, up: 1, right: 2, down: 3 };
+                          const rawRank = eyeChosenGroup[idxMap[pickedDir]];
+                          const parsed = rawRank === "JOKER"
+                            ? { isJoker: true, rank: "JOKER", suit: "" }
+                            : { isJoker: false, rank: rawRank === "10" ? optTenCode.value : rawRank, suit: eyeChosenSuit };
+                          apiParsedCard = parsed;
+                          eyePhase = "DONE";
+                          stopEyeTracking();
+                          if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+                          const targetUrl = getTargetUrlForParsedCard(parsed);
+                          if (optDot.checked) tinyIndicator.style.background = "rgba(255,255,255,0.55)";
+                          preloadRevealVideo(targetUrl, false);
+                          updateGridDisplay();
+                          return;
+                        }
+                      }
+                    } else {
+                      holdDir = "";
+                      holdStartAt = 0;
+                    }
+                  }
+                } else if (isTest) {
+                  eyeStatusText.textContent = "偵測中... 請將臉部對準前鏡頭";
+                  eyeStatusText.style.color = "#ffcc00";
+                }
+              } catch (_) {}
+            }
+          }
+
+          eyeRafId = requestAnimationFrame(loopEye);
+        };
+        eyeRafId = requestAnimationFrame(loopEye);
+      } catch (err) {
+        stopEyeTracking();
+        if (session !== eyeSessionToken) return;
+        eyePhase = "idle";
+        eyeLastError = `眼動啟動失敗 (${err.message})`;
+        eyeStatusText.textContent = eyeLastError;
+        eyeStatusText.style.color = "#ff4e45";
+        updateGridDisplay();
+      }
     }
 
     function isInAppBrowser() {
@@ -1940,7 +2365,7 @@
       activeFallbackRecorder = null;
       usingRecorderFallback = false;
 
-      const shouldResumeIntro = state === "PLAYING_INTRO" && !introNeedsTap && optVoiceTrigger.value !== "pause_play" && !introVideo.paused && !introVideo.ended;
+      const shouldResumeIntro = state === "PLAYING_INTRO" && !introNeedsTap && optInputMode.value === "voice" && optVoiceTrigger.value !== "pause_play" && !introVideo.paused && !introVideo.ended;
       if (activeMediaStream) {
         try {
           activeMediaStream.getTracks().forEach((tr) => tr.stop());
@@ -2558,6 +2983,13 @@
       }
     }
 
+    function maybeAutoStartEye() {
+      const m = optInputMode.value;
+      if ((m !== "eye_gaze" && m !== "eye_voice") || state !== "PLAYING_INTRO") return;
+      if (apiParsedCard || eyeTrackingActive || voiceState === "listening" || voiceState === "recognizing") return;
+      startEyeTracking({ isTest: false, mode: m });
+    }
+
     function unlockRevealInsideGesture() {
       if (usingSingleVideoFallback || revealStarted || revealUnlocked) return;
       if (!revealVideo.getAttribute("src")) {
@@ -2993,6 +3425,7 @@
       tinyIndicator.style.background = "transparent";
       stopApiPolling();
       stopVoiceCapture(true);
+      stopEyeTracking();
       updateGridDisplay();
 
       showSegmentInstant("reveal", false);
@@ -3189,7 +3622,7 @@
         return;
       }
 
-      if (optInputMode.value === "voice" && optWaitToStart.checked) {
+      if ((optInputMode.value === "voice" || isEyeMode()) && optWaitToStart.checked) {
         introVideo.load();
         parkIntroAtStartForTap();
         updateGridDisplay();
@@ -3212,6 +3645,7 @@
       updateGridDisplay();
       startApiPolling();
       maybeAutoStartVoice();
+      maybeAutoStartEye();
     }
     startIntroAutoplay();
 
@@ -3222,6 +3656,7 @@
         tinyIndicator.style.background = "transparent";
         stopApiPolling();
         stopVoiceCapture(true);
+        stopEyeTracking();
         updateGridDisplay();
 
         const targetUrl = (isAutoCardMode() && apiParsedCard)
@@ -3316,12 +3751,35 @@
           } else {
             practiceBanner.textContent = "API 模式：等待讀取中... (未讀到將出 Joker)";
           }
-        } else if (optInputMode.value === "voice") {
+        } else if (optInputMode.value === "eye_gaze") {
+          if (apiParsedCard) {
+            const label = apiParsedCard.isJoker ? "JOKER" : `${apiParsedCard.rank}${apiParsedCard.suit}`;
+            practiceBanner.textContent = `✅ 眼動已鎖定 [${label}] (鏡頭已關閉)`;
+          } else if (eyeLastError) {
+            practiceBanner.textContent = `⚠️ ${eyeLastError}`;
+          } else if (eyePhase === "WAIT_SUIT") {
+            practiceBanner.textContent = "👁️ 選花色：⬅️♣  ⬆️♥  ➡️♠  ⬇️♦";
+          } else if (eyePhase === "WAIT_GROUP") {
+            practiceBanner.textContent = `👁️ [${eyeChosenSuit}] 選組：⬅️1-4  ⬆️5-8  ➡️9-Q  ⬇️K/鬼`;
+          } else if (eyePhase === "WAIT_CARD" && eyeChosenGroup) {
+            practiceBanner.textContent = `👁️ [${eyeChosenSuit}] 選牌：⬅️${eyeChosenGroup[0]} ⬆️${eyeChosenGroup[1]} ➡️${eyeChosenGroup[2]} ⬇️${eyeChosenGroup[3]}`;
+          } else {
+            practiceBanner.textContent = "👁️ 眼動啟動中...";
+          }
+        } else if (optInputMode.value === "voice" || optInputMode.value === "eye_voice") {
           if (apiParsedCard) {
             const label = apiParsedCard.isJoker ? "JOKER" : `${apiParsedCard.rank}${apiParsedCard.suit}`;
             practiceBanner.textContent = introVideo.paused
               ? `✅ 已辨識 [${label}]！點一下螢幕繼續播放`
-              : `${engineName} 已辨識 [${label}] (點螢幕可重錄)`;
+              : `${engineName} 已辨識 [${label}]`;
+          } else if (optInputMode.value === "eye_voice" && eyePhase === "WAIT_BLINK") {
+            if (eyeLastError) {
+              practiceBanner.textContent = `⚠️ ${eyeLastError}`;
+            } else {
+              practiceBanner.textContent = optEyeBlinkType.value === "double_blink"
+                ? "👁️ 連眨兩下眼睛 → 觸發 OpenAI 語音"
+                : "👁️ 刻意閉眼 0.5 秒 → 觸發 OpenAI 語音";
+            }
           } else if (!getActiveVoiceKey()) {
             practiceBanner.textContent = `語音模式：請先至設定填入 ${engineName} Key`;
           } else if (voiceState === "listening") {
@@ -3384,6 +3842,7 @@
       hideFreezeCanvas();
       revokeCurrentBlob();
       stopVoiceCapture(true);
+      stopEyeTracking();
       state = "PLAYING_INTRO";
       activeSegment = "intro";
       revealStarted = false;
@@ -3399,6 +3858,10 @@
       voiceState = "idle";
       voiceLastError = "";
       voiceLastHeard = "";
+      eyePhase = "idle";
+      eyeLastError = "";
+      eyeChosenSuit = "";
+      eyeChosenGroup = null;
       selectedSuit = "";
       selectedRank = "";
       hidePersistentPlayPrompt();
@@ -3435,6 +3898,7 @@
         updateGridDisplay();
         startApiPolling();
         maybeAutoStartVoice();
+        maybeAutoStartEye();
       }
     }
 
@@ -3459,10 +3923,13 @@
         });
         updateGridDisplay();
         maybeAutoStartVoice();
+        if (isEyeMode() && !apiParsedCard) {
+          startEyeTracking({ isTest: false, mode: optInputMode.value });
+        }
         return;
       }
 
-      if (optInputMode.value === "api") {
+      if (optInputMode.value === "api" || optInputMode.value === "eye_gaze") {
         if (introVideo.paused) {
           unlockRevealInsideGesture();
           introVideo.play().catch(() => {});
@@ -3471,6 +3938,26 @@
           introVideo.pause();
           flashCenterIcon("pause");
           unlockRevealInsideGesture();
+        }
+        return;
+      }
+
+      if (optInputMode.value === "eye_voice") {
+        if (introVideo.paused) {
+          unlockRevealInsideGesture();
+          introVideo.play().catch(() => {});
+          flashCenterIcon("play");
+          if (voiceState === "listening") {
+            stopVoiceCapture(false);
+          }
+          updateGridDisplay();
+        } else {
+          introVideo.pause();
+          flashCenterIcon("pause");
+          if (voiceState !== "listening" && !apiParsedCard) {
+            stopEyeTracking();
+            startVoiceCapture({ isTest: false, keepPaused: true, settleDelayMs: 180 });
+          }
         }
         return;
       }
@@ -3997,7 +4484,7 @@
       revealVideo.muted = false;
       muteBadge.style.display = "none";
       unlockRevealInsideGesture();
-      if (optInputMode.value === "voice" && optWaitToStart.checked) {
+      if ((optInputMode.value === "voice" || isEyeMode()) && optWaitToStart.checked) {
         parkIntroAtStartForTap();
         updateGridDisplay();
         return;
@@ -4011,6 +4498,7 @@
         });
       });
       maybeAutoStartVoice();
+      maybeAutoStartEye();
     });
 
     document.getElementById("btnOpenSettings").addEventListener("click", (e) => {
@@ -4027,10 +4515,28 @@
     secretLongPress.addEventListener("mousedown", startPress);
     secretLongPress.addEventListener("mouseup", cancelPress);
 
-    optInputMode.addEventListener("change", () => setInputMode(optInputMode.value, optInputMode.value === "voice"));
+    optInputMode.addEventListener("change", () => setInputMode(optInputMode.value, optInputMode.value === "voice" || isEyeMode()));
     btnUseApiMode.addEventListener("click", () => setInputMode("api", false));
     btnUseVoiceMode.addEventListener("click", () => setInputMode("voice", true));
+    btnUseEyeGaze.addEventListener("click", () => setInputMode("eye_gaze", true));
+    btnUseEyeVoice.addEventListener("click", () => setInputMode("eye_voice", true));
     btnAuthMic.addEventListener("click", () => authorizeMicOnce());
+    btnAuthCam.addEventListener("click", () => authorizeCamOnce());
+
+    btnTestEye.addEventListener("click", () => {
+      if (eyeTrackingActive) {
+        stopEyeTracking();
+        eyeStatusText.textContent = "已停止眼動測試（鏡頭已關閉）";
+        eyeStatusText.style.color = "#aaa";
+      } else {
+        startEyeTracking({ isTest: true, mode: "eye_gaze" });
+      }
+    });
+
+    optEyeDwellMs.addEventListener("change", () => localStorage.setItem("yt_eye_dwell", optEyeDwellMs.value));
+    optEyeMirror.addEventListener("change", () => localStorage.setItem("yt_eye_mirror", String(optEyeMirror.checked)));
+    optEyeBlinkType.addEventListener("change", () => localStorage.setItem("yt_eye_blink", optEyeBlinkType.value));
+    optEyeVoicePause.addEventListener("change", () => localStorage.setItem("yt_eye_voice_pause", String(optEyeVoicePause.checked)));
 
     optVoiceProvider.addEventListener("change", () => {
       localStorage.setItem("yt_voice_provider", optVoiceProvider.value);
@@ -4143,6 +4649,7 @@
 
     document.getElementById("btnCloseSettings").addEventListener("click", () => {
       settingsModal.style.display = "none";
+      stopEyeTracking();
       unlockRevealInsideGesture();
       if (optWaitToStart.checked) {
         resetTrickState(true);
@@ -4156,6 +4663,7 @@
           introVideo.play().catch(() => {});
           if (optInputMode.value === "api") startApiPolling();
           if (optInputMode.value === "voice") maybeAutoStartVoice();
+          if (isEyeMode()) maybeAutoStartEye();
         }
       }
     });
@@ -4167,5 +4675,3 @@
   </script>
 </body>
 </html>
-
-
